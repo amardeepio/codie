@@ -554,7 +554,7 @@ Continuous, completed before release.
 - [ ] `docs/src/introduction.md`, `PLAN.MD`, `ROADMAP.md` — remove MCP from the 1.0 non-goals; link this plan.
 - [ ] `README.md` — feature bullet + quickstart.
 - [ ] `CHANGELOG.md` — Unreleased → Added.
-- [ ] Bump workspace version to `0.10.0` (minor, pre-1.0 feature).
+- [ ] Bump workspace version to `0.9.6` (minor, pre-1.0 feature).
 - [ ] Release checks.
 
 ---
@@ -680,7 +680,7 @@ No schema/bindings changes are expected in Phases 0–5 because the RPC surface 
 - [ ] All phase exit criteria met.
 - [ ] `cargo fmt`, clippy, tests, deny, spec-check green.
 - [ ] Docs and changelog updated.
-- [ ] Version bumped to `0.10.0`.
+- [ ] Version bumped to `0.9.6`.
 - [ ] `cargo build --release -p codie-cli --bin codie` succeeds.
 - [ ] Manual acceptance list completed on macOS.
 - [ ] Desktop app explicitly unchanged; note in release notes that MCP is CLI/TUI-only for now.

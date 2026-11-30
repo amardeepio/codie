@@ -11,6 +11,28 @@ that major series, with migrations applied on read.
 
 ### Added
 
+- Nothing yet.
+
+### Changed
+
+- Nothing yet.
+
+### Fixed
+
+- Nothing yet.
+
+### Removed
+
+- Nothing yet.
+
+### Security
+
+- Nothing yet.
+
+## [0.9.6] - 2026-11-30
+
+### Added
+
 - MCP client support for stdio and Streamable HTTP servers. Add servers with `codie mcp add`, list and check
   them with `codie mcp list`/`check`, and use their tools as `mcp__<server>__<tool>` with the normal permission
   policy. Includes `${VAR}` header/env references, sanitized child environments, trust-gated project config,
