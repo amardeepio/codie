@@ -79,3 +79,22 @@ The normative extension requirements are `EXT-001`..`EXT-016` in
 [`specs/extensions/0001-jsonrpc-hooks.md`](../../specs/extensions/0001-jsonrpc-hooks.md). Permission
 requirements are `SEC-001`..`SEC-008` in [`PLAN.MD`](../../PLAN.MD) §6.13 and
 [`specs/security/0001-permissions.md`](../../specs/security/0001-permissions.md).
+
+## MCP servers
+
+MCP servers are separate processes or remote endpoints. Stdio children receive a sanitized environment: only
+process plumbing such as `PATH`, `HOME`, `LANG`, `LC_*`, `TERM`, `TMPDIR`, and `TZ` is forwarded, plus values the
+user lists explicitly in `env`. Provider keys and `TOKEN` variables do not leak by default.
+
+`${VAR}` references in `env` and HTTP headers expand at connect time. A missing variable skips that server rather
+than sending an empty credential. Status commands never print resolved header or environment values; literal
+values are redacted. Project MCP configuration at `.codie/config.toml` loads only after the project is trusted,
+and MCP tool output is untrusted data with the same policy as extension output. MCP tools are mutating by default,
+so headless runs deny them unless the wire name is allowlisted.
+
+OAuth access and refresh tokens live in `<data dir>/mcp-auth.json` with mode `0600`, keyed by
+server name and resource origin. They are never written to `config.toml`, returned by status
+commands, or included in error messages.
+
+The normative MCP requirements are `MCP-001`..`MCP-026` in
+[`specs/mcp/0001-client.md`](../../specs/mcp/0001-client.md).

@@ -16,6 +16,7 @@
 - [Providers](providers.md)
 - [RPC mode](rpc.md)
 - [Extensions](extensions.md)
+- [MCP servers](mcp.md)
 - [Platforms](platforms.md)
 - [Gatekeeper and quarantine](gatekeeper.md)
 - [Troubleshooting](troubleshooting.md)

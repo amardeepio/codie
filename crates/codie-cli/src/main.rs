@@ -13,6 +13,7 @@ mod auth_cmd;
 mod config;
 mod config_cmd;
 mod ext_flags;
+mod mcp_cmd;
 mod models_cmd;
 mod permissions;
 mod rpc;
@@ -64,6 +65,8 @@ enum Commands {
     Sessions(sessions_cmd::SessionsArgs),
     /// Install a newer release, or check for one with --check.
     Update(update_cmd::UpdateArgs),
+    /// Manage MCP servers.
+    Mcp(Box<mcp_cmd::McpArgs>),
 }
 
 #[tokio::main]
@@ -113,6 +116,10 @@ async fn main() -> ExitCode {
         Some(Commands::Sessions(args)) => {
             config::Config::load().and_then(|config| sessions_cmd::run(args, &config))
         }
+        Some(Commands::Mcp(args)) => match config::Config::load() {
+            Ok(config) => mcp_cmd::run(*args, &config).await,
+            Err(error) => Err(error),
+        },
         Some(Commands::Update(args)) => {
             return match update_cmd::run(args).await {
                 Ok(code) => ExitCode::from(code),

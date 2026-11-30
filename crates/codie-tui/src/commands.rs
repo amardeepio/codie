@@ -55,6 +55,8 @@ pub enum Command {
     Usage,
     /// Inspect or change subagent delegation settings.
     Subagents(Option<String>),
+    /// Show MCP servers and tools.
+    Mcp(Option<String>),
     /// Invoke a skill with arguments.
     Skill(String, String),
     /// Expand a prompt template with arguments.
@@ -126,6 +128,7 @@ pub fn parse(input: &str) -> Option<Command> {
         "compact" => Command::Compact(argument),
         "usage" => Command::Usage,
         "subagents" | "agents" => Command::Subagents(argument),
+        "mcp" => Command::Mcp(argument),
         "reload" => Command::Reload,
         "init" => Command::Init,
         other => Command::Unknown(other.to_owned()),
@@ -167,6 +170,7 @@ pub fn names() -> &'static [&'static str] {
         "/compact",
         "/usage",
         "/subagents",
+        "/mcp",
         "/reload",
         "/init",
     ]
@@ -268,6 +272,11 @@ mod tests {
     #[codie_testkit::spec("TUI-042")]
     fn spec_tui_042_subagent_command() {
         assert_eq!(parse("/subagents"), Some(Command::Subagents(None)));
+        assert_eq!(parse("/mcp"), Some(Command::Mcp(None)));
+        assert_eq!(
+            parse("/mcp tools echo"),
+            Some(Command::Mcp(Some("tools echo".to_owned())))
+        );
         assert_eq!(
             parse("/subagents on"),
             Some(Command::Subagents(Some("on".to_owned())))

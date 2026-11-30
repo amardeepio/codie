@@ -205,6 +205,9 @@ pub(crate) async fn run(mut options: TuiOptions) -> Result<u8> {
                 Command::Usage => {
                     println!("Usage details are available in the full-screen interface.")
                 }
+                Command::Mcp(_) => {
+                    println!("MCP status is available in the full-screen interface.")
+                }
                 Command::Subagents(argument) => match crate::subagents::parse_command(
                     argument.as_deref(),
                     &subagent_config,

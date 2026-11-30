@@ -32,8 +32,8 @@ the same as [`--mode json`](../../schemas/json-events.schema.json).
 | Command | Fields | Result |
 |---|---|---|
 | `prompt` | `message`, optional `attachments` | Starts a run, or queues a follow-up while one is active. Extension commands such as `/ext:todo:todo` are expanded first. |
-| `steer` | `message` | Adds a steering message to the active run |
-| `follow_up` | `message` | Queues a message after the active run |
+| `steer` | `message`, optional `attachments` | Adds a steering message to the active run |
+| `follow_up` | `message`, optional `attachments` | Queues a message after the active run |
 | `abort` | — | Cancels the active run |
 | `set_permission_mode` | `mode`: `headless`, `ask`, `allow` | Changes how mutating tools are authorized |
 | `permission_response` | `request_id`, `decision` | Answers a pending `permission_request` |
@@ -137,8 +137,8 @@ Provider, model, base URL, and extension changes report `restart_required: true`
 ```
 
 Path attachments expand exactly like `@path` references. Inline images must be base64 with an `image/*` MIME type.
-At most 20 attachments and 10 MiB per file are accepted; rejected entries appear in the prompt response's
-`warnings` and do not fail the run.
+At most 20 attachments and 10 MiB per file are accepted; rejected entries appear in the `prompt`, `steer`, or
+`follow_up` response's `warnings` and do not fail the run.
 
 ## Shutdown
 

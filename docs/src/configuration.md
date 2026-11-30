@@ -86,6 +86,7 @@ configured type.
 | Project memory | `CODIE.MD` at the project root | Read into every prompt as `<project_memory>`; updated with `/init` and the `project_memory` tool |
 | Project plan | `PLAN.MD` at the project root | Created by `/init`; the plan the model keeps current |
 | Extensions | `.codie/extensions/<name>/codie.toml`, `~/.config/codie/extensions/` | Out-of-process tools, commands, and hooks |
+| MCP | `[mcp.servers.<name>]` in user or trusted project `config.toml` | Stdio and Streamable HTTP tool servers; see [MCP servers](mcp.md) |
 | Flags | `--system-prompt`, `--append-system-prompt`, `--extension`, `--no-extensions` | Per-run overrides |
 
 Project resources under `.codie/` load only for trusted projects. Approve once with `codie --approve`, or answer
@@ -96,6 +97,9 @@ Load an extension for one run with `--extension <path>`, or disable every extens
 `--no-extensions`. Disable selected names with `[extensions] disabled = ["plan-mode"]` or
 `codie config set extensions-disabled plan-mode`. See [Extensions](extensions.md) for the manifest and
 protocol.
+
+MCP servers are configured under `[mcp.servers.<name>]` or added with `codie mcp add`. Stdio children receive a
+sanitized environment, and project entries load only for trusted projects. See [MCP servers](mcp.md).
 
 `@path` in a prompt attaches a file: text becomes a `<file>` block and images become image content for models
 that accept it. Use `/reload` in the interactive app to pick up new skills, templates, and edits to `CODIE.MD`.

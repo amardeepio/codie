@@ -789,6 +789,69 @@ async fn spec_proto_010_invalid_inline_image_is_reported() {
 }
 
 #[tokio::test]
+#[spec("PROTO-014")]
+async fn spec_proto_014_steer_and_follow_up_accept_attachments() {
+    let server = MockServer::start().await;
+    mount_sequence(
+        &server,
+        write_script("attached.txt", "never written\n"),
+        None,
+    )
+    .await;
+    let home = TempHome::new().expect("temp home");
+    let work = tempfile::tempdir().expect("temp repo");
+    std::fs::write(work.path().join("note.txt"), "attached content\n").expect("write note");
+    let mut rpc = Rpc::start(&server, &home, work.path());
+    assert_eq!(rpc.next()["type"], "rpc_ready");
+    assert_eq!(rpc.next()["type"], "session");
+
+    rpc.send(json!({"id": "mode", "command": "set_permission_mode", "mode": "ask"}));
+    assert!(rpc.response("mode")["success"].as_bool().unwrap());
+    rpc.send(json!({"id": "run", "command": "prompt", "message": "write a file"}));
+    assert!(rpc.response("run")["success"].as_bool().unwrap());
+
+    loop {
+        if rpc.next()["type"] == "permission_request" {
+            break;
+        }
+    }
+
+    rpc.send(json!({
+        "id": "steer",
+        "command": "steer",
+        "message": "also read this",
+        "attachments": [
+            {"type": "path", "path": "note.txt"},
+            {"type": "image", "data": "not-base64", "mime_type": "image/png"}
+        ],
+    }));
+    let steer = rpc.response("steer");
+    assert!(steer["success"].as_bool().unwrap(), "{steer:?}");
+    assert_eq!(steer["data"]["queued"], true, "{steer:?}");
+    assert!(
+        !steer["data"]["warnings"].as_array().unwrap().is_empty(),
+        "{steer:?}"
+    );
+
+    rpc.send(json!({
+        "id": "follow",
+        "command": "follow_up",
+        "message": "and this",
+        "attachments": [{"type": "path", "path": "note.txt"}],
+    }));
+    let follow = rpc.response("follow");
+    assert!(follow["success"].as_bool().unwrap(), "{follow:?}");
+    assert_eq!(follow["data"]["queued"], true, "{follow:?}");
+
+    rpc.send(json!({"id": "stop", "command": "abort"}));
+    assert!(rpc.response("stop")["success"].as_bool().unwrap());
+    let _ = rpc.settle();
+    rpc.send(json!({"id": "shutdown", "command": "shutdown"}));
+    assert!(rpc.response("shutdown")["success"].as_bool().unwrap());
+    assert!(rpc.finish().status.success());
+}
+
+#[tokio::test]
 #[spec("PROTO-007")]
 async fn spec_proto_007_disconnect_denies_a_pending_request() {
     let server = MockServer::start().await;
