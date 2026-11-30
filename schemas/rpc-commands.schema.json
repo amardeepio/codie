@@ -150,6 +150,13 @@
     {
       "description": "Steer the active run with an extra message.",
       "properties": {
+        "attachments": {
+          "description": "Explicit attachments appended to the message.",
+          "items": {
+            "$ref": "#/$defs/RpcAttachment"
+          },
+          "type": "array"
+        },
         "command": {
           "const": "steer",
           "type": "string"
@@ -168,6 +175,13 @@
     {
       "description": "Queue a message for after the active run settles.",
       "properties": {
+        "attachments": {
+          "description": "Explicit attachments appended to the message.",
+          "items": {
+            "$ref": "#/$defs/RpcAttachment"
+          },
+          "type": "array"
+        },
         "command": {
           "const": "follow_up",
           "type": "string"

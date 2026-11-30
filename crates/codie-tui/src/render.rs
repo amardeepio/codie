@@ -2134,6 +2134,7 @@ fn draw_overlay(frame: &mut Frame<'_>, area: Rect, overlay: &Overlay, app: &App)
                 "/compact [note]    compact the context",
                 "/usage             tokens, cost, and context",
                 "/subagents [cmd]   configure subagent delegation",
+                "/mcp [cmd]         MCP servers and tools",
                 "/stop              stop the active run",
                 "/skill:<name>      invoke a skill",
                 "/template:<name>   expand a prompt template",

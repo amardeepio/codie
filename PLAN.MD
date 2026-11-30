@@ -78,7 +78,7 @@ top, not baked into the loop.
 - A web UI, desktop app, or IDE plugin.
 - OAuth/subscription login (API keys only at launch).
 - Sandboxing/containerization built into the binary (we document external patterns instead).
-- MCP, LSP, and code-mode execution (designed for, shipped post-1.0).
+- LSP and code-mode execution (designed for, shipped post-1.0). MCP client support ships in the 0.10 line; see `MCP-codie.md`.
 - Anthropic-native, Google-native, Bedrock, Azure adapters.
 - Fine-tuning, embeddings, image generation.
 - **Linux and Windows as tier-1 platforms at 1.0** — v1.0 targets macOS first. Linux builds are kept green
@@ -106,7 +106,7 @@ top, not baked into the loop.
 | `packages/coding-agent` | Tools, sessions, compaction, prompt assembly, CLI modes, TUI app | `codie-tools`, `codie-session`, `codie-context`, `codie-prompt`, `codie-tui`, `codie-cli` |
 | `packages/tui` | Terminal rendering primitives, editor, markdown, themes | `codie-tui` |
 | `packages/durable` | Durable task runtime (checkpointed generations) | post-1.0 (`codie-durable`) |
-| `packages/mcp` | Transport-neutral MCP client | post-1.0 |
+| `crates/codie-mcp` | MCP client over stdio and Streamable HTTP | 0.10 |
 
 ### 2.2 Design decisions worth preserving
 

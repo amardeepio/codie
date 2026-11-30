@@ -11,7 +11,15 @@ that major series, with migrations applied on read.
 
 ### Added
 
-- Nothing yet.
+- MCP client support for stdio and Streamable HTTP servers. Add servers with `codie mcp add`, list and check
+  them with `codie mcp list`/`check`, and use their tools as `mcp__<server>__<tool>` with the normal permission
+  policy. Includes `${VAR}` header/env references, sanitized child environments, trust-gated project config,
+  comment-preserving edits, and `/mcp` in the TUI. Also adds OAuth 2.1 with PKCE, dynamic client
+  registration, CIMD, a `0600` token store, `codie mcp auth`/`logout`, tool filters, server
+  instructions, opt-in read-only hints, live `tools/list_changed` refresh, bounded remote retries,
+  and stdio restart-on-next-call (`MCP-001`–`MCP-026`).
+- `steer` and `follow_up` RPC commands accept the same optional path and inline-image attachments as
+  `prompt`, including the count/size limits and `warnings` reporting (`PROTO-014`).
 
 ### Changed
 

@@ -210,11 +210,17 @@ pub enum RpcCommand {
     Steer {
         /// Steering text.
         message: String,
+        /// Explicit attachments appended to the message.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<RpcAttachment>,
     },
     /// Queue a message for after the active run settles.
     FollowUp {
         /// Follow-up text.
         message: String,
+        /// Explicit attachments appended to the message.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<RpcAttachment>,
     },
     /// Cancel the active run.
     Abort,

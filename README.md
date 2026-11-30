@@ -109,6 +109,8 @@ process environment wins.
   no live API calls in CI.
 - **Sessions you can trust.** Append-only JSONL with resume, branch, fork, clone, and compaction. The file is the
   source of truth; the model-visible context is a projection.
+- **MCP client built in.** Add stdio or Streamable HTTP servers with `codie mcp add`, use their tools with the
+  same permission policy, and keep project config trust-gated.
 - **Extensible without a plugin runtime.** Skills, templates, themes, and out-of-process extensions add tools,
   commands, and hooks; foreign code never runs in the agent's address space.
 - **Spec-first engineering.** Every normative requirement has an ID, a test path, and a traceability check.

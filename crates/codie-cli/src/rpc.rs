@@ -367,8 +367,14 @@ impl State {
                 message,
                 attachments,
             } => self.prompt(id, command, &message, &attachments).await,
-            RpcCommand::Steer { message } => self.queue(id, command, &message, true),
-            RpcCommand::FollowUp { message } => self.queue(id, command, &message, false),
+            RpcCommand::Steer {
+                message,
+                attachments,
+            } => self.queue(id, command, &message, &attachments, true),
+            RpcCommand::FollowUp {
+                message,
+                attachments,
+            } => self.queue(id, command, &message, &attachments, false),
             RpcCommand::Abort => {
                 if let Some(active) = self.active.as_ref() {
                     active.cancel.cancel();
@@ -496,45 +502,8 @@ impl State {
             message = prompt;
         }
 
-        // Path attachments reuse the `@path` expansion so text files and
-        // images behave exactly like an inline reference.
-        let mut text = message;
-        for attachment in attachments {
-            if let RpcAttachment::Path { path } = attachment {
-                text.push(' ');
-                text.push_str(&quote_attachment_path(Path::new(path)));
-            }
-        }
-
-        let expansion = expand_attachments(&text, &self.options.cwd);
-        let mut content = expansion.content;
-        let mut warnings = expansion.errors;
-        let mut attached = expansion.attached.len();
-        for attachment in attachments {
-            let RpcAttachment::Image {
-                data,
-                mime_type,
-                name,
-            } = attachment
-            else {
-                continue;
-            };
-            attached += 1;
-            if attached > MAX_ATTACHMENTS {
-                warnings.push(format!(
-                    "Attachment limit reached: at most {MAX_ATTACHMENTS} files per message."
-                ));
-                continue;
-            }
-            match inline_image(data, mime_type) {
-                Ok(block) => content.push(block),
-                Err(error) => warnings.push(format!(
-                    "Cannot attach `{}`: {error}",
-                    name.as_deref().unwrap_or("image")
-                )),
-            }
-        }
-        let prompt = Message::user_with_content(content);
+        let text = message;
+        let (prompt, warnings) = attachments_message(&text, attachments, &self.options.cwd);
 
         if self.active.is_some() {
             self.agent.follow_up(prompt);
@@ -588,6 +557,7 @@ impl State {
         id: Option<String>,
         command: &str,
         message: &str,
+        attachments: &[RpcAttachment],
         steer: bool,
     ) -> Result<()> {
         if self.active.is_none() {
@@ -598,13 +568,17 @@ impl State {
                 "no run is active",
             ));
         }
-        let message = Message::user(message);
+        let (message, warnings) = attachments_message(message, attachments, &self.options.cwd);
         if steer {
             self.agent.steer(message);
         } else {
             self.agent.follow_up(message);
         }
-        self.respond(RpcResponse::success(id, command, json!({"queued": true})))
+        self.respond(RpcResponse::success(
+            id,
+            command,
+            json!({"queued": true, "warnings": warnings}),
+        ))
     }
 
     fn set_permission_mode(
@@ -1545,6 +1519,56 @@ impl State {
             }
         }
     }
+}
+
+/// Builds the user message for a prompt, steer, or follow-up, expanding
+/// `@path` tokens and explicit path/image attachments.
+///
+/// Path attachments reuse the `@path` expansion so text files and images
+/// behave exactly like an inline reference. Problems are returned as warnings
+/// instead of failing the run.
+fn attachments_message(
+    message: &str,
+    attachments: &[RpcAttachment],
+    cwd: &Path,
+) -> (Message, Vec<String>) {
+    let mut text = message.to_owned();
+    for attachment in attachments {
+        if let RpcAttachment::Path { path } = attachment {
+            text.push(' ');
+            text.push_str(&quote_attachment_path(Path::new(path)));
+        }
+    }
+
+    let expansion = expand_attachments(&text, cwd);
+    let mut content = expansion.content;
+    let mut warnings = expansion.errors;
+    let mut attached = expansion.attached.len();
+    for attachment in attachments {
+        let RpcAttachment::Image {
+            data,
+            mime_type,
+            name,
+        } = attachment
+        else {
+            continue;
+        };
+        attached += 1;
+        if attached > MAX_ATTACHMENTS {
+            warnings.push(format!(
+                "Attachment limit reached: at most {MAX_ATTACHMENTS} files per message."
+            ));
+            continue;
+        }
+        match inline_image(data, mime_type) {
+            Ok(block) => content.push(block),
+            Err(error) => warnings.push(format!(
+                "Cannot attach `{}`: {error}",
+                name.as_deref().unwrap_or("image")
+            )),
+        }
+    }
+    (Message::user_with_content(content), warnings)
 }
 
 /// Rebuilds child usage from a `task` result's structured details.

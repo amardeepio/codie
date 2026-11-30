@@ -55,7 +55,7 @@ moves the project to MIT-only licensing. See the
 
 ## Non-goals for v1.0
 
-Plan mode, multi-agent orchestration, a web or desktop UI, OAuth login, built-in sandboxing, MCP and LSP,
+Plan mode, a web or desktop UI, OAuth login, built-in sandboxing, remote MCP OAuth and LSP,
 additional native provider adapters, image generation, and Windows as a tier-1 platform. Subagent delegation is
 post-1.0 (`PLAN.MD` §12.7). These are scoped in `PLAN.MD` §1.2, §12.6, and §12.7.
 

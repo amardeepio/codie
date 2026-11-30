@@ -18,6 +18,7 @@ async-trait.workspace = true
 codie-ai.workspace = true
 codie-core.workspace = true
 codie-ext.workspace = true
+codie-mcp.workspace = true
 codie-prompt.workspace = true
 codie-protocol.workspace = true
 codie-session.workspace = true

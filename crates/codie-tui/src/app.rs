@@ -23,7 +23,6 @@ use codie_subagents::{
     DelegationIntent, DelegationMode, FORCED_DIRECTIVE, NudgeState, RunSnapshot, SubagentConfig,
     SubagentRuntime, detect_intent, effective_mode, mode_directive,
 };
-use codie_tools::Registry;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::crossterm::event::{
@@ -337,7 +336,7 @@ pub struct TuiOptions {
     /// Exit code observed from a signal, if any.
     pub signal: Arc<std::sync::atomic::AtomicI32>,
     /// Tool registry selected by the CLI.
-    pub registry: Arc<Registry>,
+    pub registry: Arc<dyn codie_core::Toolbox>,
     /// Optional keybindings file.
     pub keybindings: Option<PathBuf>,
     /// Replacement system preamble, or `None` for the default.
@@ -348,6 +347,8 @@ pub struct TuiOptions {
     pub customizations: Customizations,
     /// Loaded out-of-process extensions.
     pub extensions: Arc<codie_ext::ExtensionSet>,
+    /// MCP servers started for this process.
+    pub mcp: Arc<codie_mcp::McpSet>,
     /// Path to `auth.json`, used by the connect overlay.
     pub auth_path: PathBuf,
     /// Optional provider base URL override used for key checks.
@@ -939,6 +940,12 @@ pub struct App {
     next_attachment: usize,
     /// Slash commands declared by extensions.
     pub extension_commands: Vec<String>,
+    /// MCP servers started for this process.
+    pub mcp: Arc<codie_mcp::McpSet>,
+    /// True when `/mcp reload` or `/mcp check` requested a catalog refresh.
+    pub refresh_requested: bool,
+    /// Pending `/mcp enable|disable` runtime change.
+    pub pending_mcp_toggle: Option<(String, bool)>,
     /// True after `/new` starts a fresh session.
     pub extension_session_reset: bool,
     /// True when the event loop should drop queued steering and follow-ups.
@@ -1058,6 +1065,9 @@ impl App {
             attachments: Vec::new(),
             next_attachment: 0,
             extension_commands: Vec::new(),
+            mcp: Arc::new(codie_mcp::McpSet::default()),
+            refresh_requested: false,
+            pending_mcp_toggle: None,
             extension_session_reset: false,
             drop_queued: false,
             hits: Vec::new(),
@@ -1835,6 +1845,7 @@ impl App {
                 "subagents",
                 "Configure subagent delegation (on, off, force, once, types)",
             ),
+            ("mcp", "Show MCP servers, tools, and reload status"),
             ("stop", "Stop the active run"),
             ("update", "Install a newer release"),
             ("reload", "Reload skills, templates, and themes"),
@@ -2374,6 +2385,55 @@ impl App {
         }
     }
 
+    fn handle_mcp(&mut self, argument: Option<String>) {
+        let Some(argument) = argument else {
+            let statuses = self.mcp.statuses();
+            if statuses.is_empty() {
+                self.transcript
+                    .push_info("MCP is disabled or no servers are configured.");
+            } else {
+                for status in statuses {
+                    self.transcript.push_info(status.display_line());
+                }
+            }
+            return;
+        };
+        let mut parts = argument.splitn(2, char::is_whitespace);
+        match parts.next() {
+            Some("tools") => {
+                let Some(name) = parts.next().map(str::trim).filter(|name| !name.is_empty()) else {
+                    self.transcript.push_info("Usage: /mcp tools <server>");
+                    return;
+                };
+                match self
+                    .mcp
+                    .statuses()
+                    .iter()
+                    .find(|status| status.name == name)
+                {
+                    Some(status) if status.tools.is_empty() => {
+                        self.transcript
+                            .push_info(format!("MCP server `{name}` exposes no tools."));
+                    }
+                    Some(status) => {
+                        for tool in &status.tools {
+                            self.transcript.push_info(format!("  {tool}"));
+                        }
+                    }
+                    None => self
+                        .transcript
+                        .push_error(format!("Unknown MCP server `{name}`.")),
+                }
+            }
+            Some("check") => self
+                .transcript
+                .push_info("MCP status is checked at startup. Restart codie after editing config."),
+            _ => self
+                .transcript
+                .push_info("Usage: /mcp [tools <server>|check]"),
+        }
+    }
+
     /// Runs a slash command or returns false when the text is a prompt.
     pub fn handle_command(&mut self, text: &str) -> bool {
         let Some(command) = parse_command(text) else {
@@ -2614,6 +2674,7 @@ impl App {
                 }
             }
             Command::Usage => self.overlay = Some(Overlay::Usage),
+            Command::Mcp(argument) => self.handle_mcp(argument),
             Command::Subagents(argument) => {
                 let runs = self
                     .subagent_runtime
@@ -3484,6 +3545,7 @@ async fn run_full(mut options: TuiOptions) -> Result<u8> {
         Bindings::load(options.keybindings.as_deref())?,
     );
     app.customizations = options.customizations.clone();
+    app.mcp = Arc::clone(&options.mcp);
     app.subagent_base = options.subagents.clone();
     app.subagent_config = built.config.clone();
     app.subagent_config.enabled = subagents_available;
@@ -4314,6 +4376,32 @@ async fn event_loop(
                     dirty = true;
                 }
             }
+        }
+
+        if let Some((name, enabled)) = app.pending_mcp_toggle.take() {
+            match app.mcp.set_enabled(&name, enabled).await {
+                Ok(()) => app.transcript.push_info(format!(
+                    "MCP server `{name}` is now {} for this run. Use `codie mcp {}` to persist it.",
+                    if enabled { "enabled" } else { "disabled" },
+                    if enabled { "enable" } else { "disable" }
+                )),
+                Err(error) => app.transcript.push_error(format!(
+                    "Cannot {} MCP server `{name}`: {error}",
+                    if enabled { "enable" } else { "disable" }
+                )),
+            }
+            dirty = true;
+        }
+
+        if std::mem::take(&mut app.refresh_requested) {
+            let warnings = app.mcp.refresh().await;
+            let count = app.mcp.tools().len();
+            app.transcript
+                .push_info(format!("MCP refreshed: {count} tools available."));
+            for warning in warnings {
+                app.transcript.push_info(format!("warning: {warning}"));
+            }
+            dirty = true;
         }
 
         // `/update` can arrive from a submitted prompt or from the command
@@ -6169,12 +6257,13 @@ mod tests {
             session_dir: dir.path().join("sessions"),
             resume_picker: false,
             signal: Arc::new(std::sync::atomic::AtomicI32::new(0)),
-            registry: Arc::new(Registry::new(Vec::new())),
+            registry: Arc::new(codie_tools::Registry::new(Vec::new())),
             keybindings: None,
             preamble: None,
             append: None,
             customizations: Customizations::default(),
             extensions: Arc::new(codie_ext::ExtensionSet::default()),
+            mcp: Arc::new(codie_mcp::McpSet::default()),
             auth_path: dir.path().join("auth.json"),
             base_url: None,
             explicit_key_provider: None,
@@ -6183,7 +6272,7 @@ mod tests {
         };
         let agent = Arc::new(Agent::new(
             Arc::clone(&options.client),
-            Arc::new(Registry::new(Vec::new())),
+            Arc::new(codie_tools::Registry::new(Vec::new())),
         ));
         let (events, _event_rx) = mpsc::unbounded_channel();
         let (compact, _compact_rx) = mpsc::unbounded_channel();
@@ -6211,6 +6300,10 @@ mod tests {
         assert!(
             list.items.iter().any(|item| item.value == "subagents"),
             "the palette must offer /subagents"
+        );
+        assert!(
+            list.items.iter().any(|item| item.value == "mcp"),
+            "the palette must offer /mcp"
         );
 
         for character in "theme".chars() {
