@@ -18,7 +18,8 @@ a small event-driven core, an append-only session tree, and one OpenAI-compatibl
 `codie`.
 
 **Stable release `0.9.5`.** The one-shot agent, interactive TUI, sessions, customization, automation, extensions,
-subagent delegation, and RPC v2 work end to end. See [`ROADMAP.md`](ROADMAP.md) and
+subagent delegation, and RPC v2 work end to end. MCP client support (stdio, Streamable HTTP, OAuth) is available
+from the current source tree and ships in the next release. See [`ROADMAP.md`](ROADMAP.md) and
 [`docs/src/`](docs/src/).
 
 <p align="center">
@@ -100,6 +101,45 @@ Environment and configuration use `CODIE_PROVIDER`, `CODIE_MODEL`, `CODIE_THINKI
 `CODIE_ENV_FILE`, and `CODIE_NO_UPDATE_CHECK`. Copy [`.env.example`](.env.example) to `.env` for local overrides;
 process environment wins.
 
+## MCP servers
+
+Codie is a Model Context Protocol client over **stdio** and **Streamable HTTP**. Add a server, inspect it, and
+use its tools from the TUI or a one-shot run:
+
+```bash
+# Remote server
+codie mcp add context7 --url https://mcp.context7.com/mcp
+
+# Remote header auth; the secret stays in the environment
+codie mcp add github --url https://api.githubcopilot.com/mcp/ \
+  --header 'Authorization=Bearer ${GITHUB_TOKEN}'
+
+# Remote OAuth server
+codie mcp add worldmonitor --url https://worldmonitor.app/mcp
+codie mcp auth worldmonitor
+
+# Local stdio server
+codie mcp add everything --env LOG_LEVEL=info \
+  -- npx -y @modelcontextprotocol/server-everything
+
+codie mcp list
+codie mcp check worldmonitor
+```
+
+MCP tools appear as `mcp__<server>__<tool>` and go through the normal permission policy: interactive approval in
+the TUI, denied in headless mode unless allowed:
+
+```bash
+codie -p --allow mcp__context7__resolve-library-id "Look up the Rust reqwest docs"
+```
+
+In the TUI, `/mcp` lists servers and `/mcp tools <server>` lists that server's tools. `codie mcp add` writes to the
+user config by default; `--project` is trust-gated. Stdio children receive a sanitized environment, `${VAR}`
+references are expanded only in `env` and headers, OAuth tokens live in an owner-only token store, and
+`tools/list_changed` refreshes the catalog without a restart. Disable every server with `--no-mcp`.
+
+See [MCP servers](docs/src/mcp.md) for configuration, OAuth, permissions, and limits.
+
 ## Why codie
 
 - **One static binary.** No Node or Bun runtime, predictable memory, fast startup.
@@ -109,8 +149,9 @@ process environment wins.
   no live API calls in CI.
 - **Sessions you can trust.** Append-only JSONL with resume, branch, fork, clone, and compaction. The file is the
   source of truth; the model-visible context is a projection.
-- **MCP client built in.** Add stdio or Streamable HTTP servers with `codie mcp add`, use their tools with the
-  same permission policy, and keep project config trust-gated.
+- **MCP client built in.** Add stdio or Streamable HTTP servers with `codie mcp add`, authenticate with headers or
+  OAuth 2.1 + PKCE, and use their tools through the same permission policy. Catalogs refresh live, project config
+  is trust-gated, and `readOnlyHint` can be trusted explicitly.
 - **Extensible without a plugin runtime.** Skills, templates, themes, and out-of-process extensions add tools,
   commands, and hooks; foreign code never runs in the agent's address space.
 - **Spec-first engineering.** Every normative requirement has an ID, a test path, and a traceability check.
@@ -121,6 +162,10 @@ The agent loop has no HTTP client and never links a provider implementation. The
 about tools. Tools execute only after the assistant message is final, and each tool implements a small contract
 (`name`, schema, execution mode, `execute`). The CLI is the only layer that reads environment variables, opens
 configuration, selects a provider, and decides the process exit code.
+
+MCP servers are separate processes or remote endpoints. The client namespaces their tools, applies the same
+permission policy, reconnects without blocking the run, and refreshes the catalog when a server announces a tool
+list change.
 
 Delegated work is in-process. The `task` tool starts a child run with its own persona, model, tool subset, turn
 budget, timeout, and child session. Children inherit the parent's permission policy, cannot escalate, and report
@@ -177,7 +222,7 @@ See [`docs/src/platforms.md`](docs/src/platforms.md) and [`docs/src/terminals.md
 ## Documentation
 
 - [`docs/src/`](docs/src/) — quickstart, installation, Windows, architecture, configuration, TUI, sessions, RPC,
-  extensions, providers, platforms, security, releases, troubleshooting.
+  extensions, MCP servers, providers, platforms, security, releases, troubleshooting.
 - [`PLAN.MD`](PLAN.MD) — scope, architecture, phases, decision log.
 - [`specs/`](specs/) — normative requirements and the specification process.
 - [`examples/extensions/`](examples/extensions/) — Python and TypeScript extensions plus minimal SDKs.
