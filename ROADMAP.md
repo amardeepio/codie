@@ -4,7 +4,8 @@ codie is built in gated phases. Each phase ends with a demoable, installable art
 No phase starts before the previous phase's exit criteria are met. Durations are planning bounds for one
 full-time engineer, not commitments; the exit criteria are the real gate.
 
-**Current status: `0.9.6` released; Phase 7 in progress toward `1.0.0`.** `0.1.0` shipped the
+**Current status: `1.0.0` released.** Phase 7 hardening continues: signing, notarization, SBOM, fuzzing, and the
+full terminal matrix remain open. `0.1.0` shipped the
 headless core, `0.2.0` the interactive app, `0.3.0` full-fidelity sessions, `0.4.0` customization and trust,
 `0.5.0` RPC and export, `0.6.0` the TUI refresh, and `0.7.0` the out-of-process extension protocol, hooks,
 manifests, custom tools and commands, and Python and TypeScript examples. `0.7.1` refined `/update`, and
@@ -22,7 +23,9 @@ activity, RPC v2 interactive permissions, a per-entry TUI transcript cache, shar
 project-memory entry cap. `0.9.5` brought subagent delegation to RPC and GUI clients, attributed child permission
 requests to the asking agent, and moved the project to MIT-only licensing. `0.9.6` adds MCP client support for
 stdio and Streamable HTTP servers, header and OAuth authentication, live tool refresh, and the `codie mcp`
-management commands.
+management commands. `1.0.0` adds explicit Plan mode and session branching over RPC and introduces the desktop
+app preview. Signing, notarization, SBOM, fuzzing, and the full terminal
+matrix remain open after `1.0.0`.
 
 ## Phase summary
 
@@ -190,8 +193,8 @@ Status: in progress (unreleased).
 
 - **Phase 7:** macOS terminal and packaging matrix, signing, notarization, fuzzing, SBOM, 1.0 release.
   `0.9.0` lands the Windows x64 preview, the PowerShell tool and installer, and the Windows preview
-  documentation; signing, notarization, SBOM, fuzzing, and the full terminal matrix remain for the `1.0.0`
-  gate.
+  documentation; `1.0.0` ships the stable release. Signing, notarization, SBOM, fuzzing, and the full terminal
+  matrix remain open.
 
 Full scope, tasks, and exit criteria are in [`PLAN.MD`](PLAN.MD) §8. Platform tiers are in
 [`docs/src/platforms.md`](docs/src/platforms.md). Scope changes require an RFC; phase changes require maintainer

@@ -478,6 +478,7 @@ async fn spec_proto_011_handshake_advertises_v2_features() {
     assert!(rpc.finish().status.success());
 }
 
+#[spec("PROTO-016")]
 #[tokio::test]
 async fn plan_mode_toggles_and_is_reported_in_state() {
     let server = MockServer::start().await;

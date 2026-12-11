@@ -21,7 +21,7 @@ irm https://raw.githubusercontent.com/amardeepio/codie/main/install.ps1 | iex
 Pin a specific version explicitly:
 
 ```powershell
-$env:CODIE_VERSION = "0.9.6"
+$env:CODIE_VERSION = "1.0.0"
 irm https://raw.githubusercontent.com/amardeepio/codie/main/install.ps1 | iex
 ```
 

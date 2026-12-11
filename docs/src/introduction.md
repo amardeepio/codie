@@ -7,7 +7,7 @@ with a Rust core, a stricter safety posture, and an explicit provider registry.
 
 ## Status
 
-**Current release (`0.9.6`).** The workspace, the error model, the test harness, and the
+**Current release (`1.0.0`).** The workspace, the error model, the test harness, and the
 documentation and specification baseline are in place, and the agent runs end to end. Phase 1 added the headless
 core (`codie -p "..."`, `--mode json`), Phase 2 the interactive terminal app, Phase 3 full-fidelity sessions,
 Phase 4 customization and trust, Phase 5 RPC mode, generated schemas, HTML export, update checks, and the
@@ -25,7 +25,8 @@ providers, and persisted provider/model selection. `0.9.4` adds subagent delegat
 activity, RPC v2 interactive permissions, incremental TUI transcript layout, and a 7 KiB project-memory entry cap.
 `0.9.5` adds RPC-mode subagent delegation for GUI clients, scopes child permissions to the asking agent, and
 moves the project to MIT-only licensing. `0.9.6` adds the MCP client for stdio and Streamable HTTP servers,
-header and OAuth authentication, live tool refresh, and the `codie mcp` management commands. See the
+header and OAuth authentication, live tool refresh, and the `codie mcp` management commands. `1.0.0` adds explicit
+Plan mode and session branching over RPC and introduces the desktop app preview. See the
 [roadmap](roadmap.md), [RPC mode](rpc.md), [configuration](configuration.md), and
 [`ROADMAP.md`](../../ROADMAP.md).
 

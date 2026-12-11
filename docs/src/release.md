@@ -1,7 +1,7 @@
 # Release checklist
 
-This is the release-captain checklist for a tagged codie release. It is written for the `0.9.6` release
-and the later `1.0.0` gate.
+This is the release-captain checklist for a tagged codie release. It is written for the `1.0.0` release
+and later patch releases.
 
 ## Before tagging
 
@@ -34,8 +34,8 @@ and the later `1.0.0` gate.
 
 1. Tag:
    ```bash
-   git tag -a v0.9.6 -m "codie 0.9.6"
-   git push origin v0.9.6
+   git tag -a v1.0.0 -m "codie 1.0.0"
+   git push origin v1.0.0
    ```
 2. The release workflow builds macOS arm64, Linux arm64/x64, and Windows x64 archives, verifies the tag,
    and publishes checksums.
@@ -56,7 +56,7 @@ and the later `1.0.0` gate.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/amardeepio/codie/main/install.sh \
-  | sh -s -- --version 0.9.6
+  | sh -s -- --version 1.0.0
 codie --version
 codie -p --provider deepseek --model deepseek-flash "Reply with exactly: codie-ok"
 ```
@@ -64,7 +64,7 @@ codie -p --provider deepseek --model deepseek-flash "Reply with exactly: codie-o
 ### Windows
 
 ```powershell
-$env:CODIE_VERSION = "0.9.6"
+$env:CODIE_VERSION = "1.0.0"
 irm https://raw.githubusercontent.com/amardeepio/codie/main/install.ps1 | iex
 codie --version
 codie -p --provider deepseek --model deepseek-flash "Reply with exactly: codie-ok"
@@ -77,9 +77,9 @@ Confirm the `powershell` tool, `/copy`, and session persistence work.
 Install on a clean macOS 13+ machine and a clean Windows 11 x64 machine. Confirm Gatekeeper/SmartScreen behavior
 matches [Gatekeeper](gatekeeper.md).
 
-## `1.0.0` gate
+## Post-`1.0.0` follow-ups
 
-The following remain open before `1.0.0`:
+The `1.0.0` release ships without the items below; they remain open for the next releases:
 
 - Developer ID signing, hardened runtime, notarization, and stapling.
 - Homebrew formula and tap.

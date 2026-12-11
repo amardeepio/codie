@@ -29,6 +29,37 @@ that major series, with migrations applied on read.
 
 - Nothing yet.
 
+## [1.0.0] - 2026-12-11
+
+First stable release. From 1.0 onward, breaking changes bump the major version, and session files stay
+readable across the 1.x series.
+
+### Added
+
+- Explicit Plan mode over RPC: `set_plan_mode` switches the session into a read-only planning posture,
+  independent of the permission mode. Mutating tools and delegation are refused, `get_state` reports
+  `plan_mode`, and the `plan_mode` capability lets clients detect support.
+- Session branching controls over RPC: `set_leaf` moves the branch pointer, `fork_session` starts a new
+  session from an entry, and `clone_session` copies the current session. The new `sessions` capability
+  advertises them.
+- The Codie desktop app (`desktop-app/`), a Tauri 2 + React client over `codie --mode rpc`. It ships as a
+  preview with chat, an editor, Changes/Files/Inspector/Terminal panes, Plan/Build mode, subagent
+  delegation, searchable session history, and documented local bundling.
+
+### Changed
+
+- RPC v2 clients can inspect `rpc_ready.features` (`sessions`, `plan_mode`) before sending the new commands.
+- The desktop app is tracked in the repository; sidecar binaries, build output, and local planning notes stay
+  out of git.
+- Documentation now covers building and bundling the desktop app from source.
+
+### Fixed
+
+- The desktop app disables the Plan switch and explains the mismatch when its sidecar predates plan mode,
+  instead of surfacing a raw protocol error.
+- Delegated sessions are nested under their parent in the desktop history instead of appearing as top-level
+  chats, and the session sidebar is resizable.
+
 ## [0.9.6] - 2026-11-30
 
 ### Added
