@@ -1,0 +1,6 @@
+# Tauri 2.12 requires rustc 1.90 or newer. The repository root pins 1.88 for
+# the CLI workspace, so the desktop app carries its own toolchain.
+[toolchain]
+channel = "1.91.0"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

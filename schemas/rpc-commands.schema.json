@@ -229,6 +229,24 @@
       "type": "object"
     },
     {
+      "description": "Turn plan mode on or off for the session.\n\nWhile enabled, only read-only tools are allowed and the system prompt\nasks for a plan instead of edits. Independent of [`PermissionMode`].",
+      "properties": {
+        "command": {
+          "const": "set_plan_mode",
+          "type": "string"
+        },
+        "enabled": {
+          "description": "True to constrain the agent to planning.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "command",
+        "enabled"
+      ],
+      "type": "object"
+    },
+    {
       "description": "Answer a pending `permission_request`.",
       "properties": {
         "command": {
@@ -556,6 +574,59 @@
             "string",
             "null"
           ]
+        }
+      },
+      "required": [
+        "command"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "Move the current branch pointer to an existing entry.\n\nThe session file is unchanged except for a persisted leaf marker; the\nresponse reports the new projection size.",
+      "properties": {
+        "command": {
+          "const": "set_leaf",
+          "type": "string"
+        },
+        "entry_id": {
+          "description": "Entry to branch from, or omit to reset to an empty branch.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "command"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "Create a new session file containing the branch at `entry_id`.\n\nThe source session is never modified.",
+      "properties": {
+        "command": {
+          "const": "fork_session",
+          "type": "string"
+        },
+        "entry_id": {
+          "description": "Entry to branch from, or omit for the current leaf.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "command"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "Copy every entry of the current session into a new session file.",
+      "properties": {
+        "command": {
+          "const": "clone_session",
+          "type": "string"
         }
       },
       "required": [

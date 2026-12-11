@@ -56,9 +56,10 @@ header and OAuth authentication, live tool refresh, and the `codie mcp` manageme
 
 ## Non-goals for v1.0
 
-Plan mode, a web or desktop UI, OAuth login, built-in sandboxing, remote MCP OAuth and LSP,
-additional native provider adapters, image generation, and Windows as a tier-1 platform. Subagent delegation is
-post-1.0 (`PLAN.MD` §12.7). These are scoped in `PLAN.MD` §1.2, §12.6, and §12.7.
+Plan mode and the desktop client are previews rather than v1.0 commitments. OAuth login, built-in
+sandboxing, remote MCP OAuth and LSP, additional native provider adapters, image generation, and
+Windows as a tier-1 platform remain out of scope. Subagent delegation is post-1.0 (`PLAN.MD` §12.7).
+These are scoped in `PLAN.MD` §1.2, §12.6, and §12.7.
 
 ## Where to go next
 

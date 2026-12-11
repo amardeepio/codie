@@ -463,6 +463,8 @@ async fn spec_proto_011_handshake_advertises_v2_features() {
         "config",
         "attachments",
         "subagents",
+        "sessions",
+        "plan_mode",
     ] {
         assert!(
             features.iter().any(|feature| feature == expected),
@@ -470,6 +472,38 @@ async fn spec_proto_011_handshake_advertises_v2_features() {
         );
     }
     assert_eq!(rpc.next()["type"], "session");
+
+    rpc.send(json!({"id": "stop", "command": "shutdown"}));
+    assert!(rpc.response("stop")["success"].as_bool().unwrap());
+    assert!(rpc.finish().status.success());
+}
+
+#[tokio::test]
+async fn plan_mode_toggles_and_is_reported_in_state() {
+    let server = MockServer::start().await;
+    let home = TempHome::new().expect("temp home");
+    let work = tempfile::tempdir().expect("temp repo");
+    let mut rpc = Rpc::start(&server, &home, work.path());
+    assert_eq!(rpc.next()["type"], "rpc_ready");
+    assert_eq!(rpc.next()["type"], "session");
+
+    rpc.send(json!({"id": "plan-on", "command": "set_plan_mode", "enabled": true}));
+    let on = rpc.response("plan-on");
+    assert!(on["success"].as_bool().unwrap(), "{on}");
+    assert_eq!(on["data"]["enabled"], true);
+
+    rpc.send(json!({"id": "state", "command": "get_state"}));
+    let state = rpc.response("state");
+    assert_eq!(state["data"]["plan_mode"], true, "{state}");
+
+    rpc.send(json!({"id": "plan-off", "command": "set_plan_mode", "enabled": false}));
+    let off = rpc.response("plan-off");
+    assert!(off["success"].as_bool().unwrap(), "{off}");
+    assert_eq!(off["data"]["enabled"], false);
+
+    rpc.send(json!({"id": "state-2", "command": "get_state"}));
+    let state = rpc.response("state-2");
+    assert_eq!(state["data"]["plan_mode"], false, "{state}");
 
     rpc.send(json!({"id": "stop", "command": "shutdown"}));
     assert!(rpc.response("stop")["success"].as_bool().unwrap());
@@ -1447,6 +1481,137 @@ async fn spec_proto_013_child_permissions_are_attributed_and_scoped() {
         "child"
     );
     assert!(!work.path().join("root.txt").exists());
+
+    rpc.send(json!({"id": "stop", "command": "shutdown"}));
+    assert!(rpc.response("stop")["success"].as_bool().unwrap());
+    assert!(rpc.finish().status.success());
+}
+
+/// Branch, fork, and clone keep the desktop on one sidecar while letting the
+/// user move between session branches. Usage follows the selected branch.
+#[tokio::test]
+#[spec("PROTO-015")]
+async fn spec_proto_015_branch_fork_and_clone_over_rpc() {
+    let server = MockServer::start().await;
+    mount_completion(&server, "ok").await;
+    let home = TempHome::new().expect("temp home");
+    let work = tempfile::tempdir().expect("temp repo");
+    let mut rpc = Rpc::start(&server, &home, work.path());
+
+    assert_eq!(rpc.next()["type"], "rpc_ready");
+    let session = rpc.next();
+    let source_id = session["id"].as_str().expect("session id").to_owned();
+
+    for (id, message) in [("one", "first"), ("two", "second")] {
+        rpc.send(json!({"id": id, "command": "prompt", "message": message}));
+        assert!(rpc.response(id)["success"].as_bool().unwrap());
+        assert_eq!(rpc.settle().0["aborted"], false);
+    }
+
+    rpc.send(json!({"id": "entries", "command": "get_entries"}));
+    let entries = rpc.response("entries");
+    assert_eq!(entries["data"]["session"], source_id.as_str());
+    let first_user = entries["data"]["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .find(|entry| entry["message"]["role"] == "user")
+        .and_then(|entry| entry["id"].as_str())
+        .expect("first user entry")
+        .to_owned();
+    assert!(!entries["data"]["tree"].as_array().expect("tree").is_empty());
+    assert!(entries["data"]["leaf"].is_string());
+
+    rpc.send(json!({"id": "stats", "command": "get_session_stats"}));
+    let stats = rpc.response("stats");
+    assert_eq!(stats["data"]["totals"]["total_tokens"], 30);
+    assert_eq!(stats["data"]["totals"]["input"], 20);
+    assert_eq!(stats["data"]["totals"]["output"], 10);
+
+    // Switch to the first user message and continue there.
+    rpc.send(json!({"id": "leaf", "command": "set_leaf", "entry_id": first_user.clone()}));
+    let leaf = rpc.response("leaf");
+    assert!(leaf["success"].as_bool().unwrap(), "{leaf:?}");
+    assert_eq!(leaf["data"]["messages"], 2);
+    rpc.send(json!({"id": "messages", "command": "get_messages"}));
+    let messages = rpc.response("messages");
+    let visible = messages["data"]["messages"].as_array().expect("messages");
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0]["role"], "user");
+
+    rpc.send(json!({"id": "three", "command": "prompt", "message": "third"}));
+    assert!(rpc.response("three")["success"].as_bool().unwrap());
+    assert_eq!(rpc.settle().0["aborted"], false);
+
+    // Branching at the first user message drops both original assistant turns,
+    // so only the third turn is left on the selected branch.
+    rpc.send(json!({"id": "branch-stats", "command": "get_session_stats"}));
+    let branch_stats = rpc.response("branch-stats");
+    assert_eq!(branch_stats["data"]["totals"]["total_tokens"], 15);
+    assert_eq!(branch_stats["data"]["by_kind"]["chat"]["total_tokens"], 15);
+
+    rpc.send(json!({"id": "branch-entries", "command": "get_entries"}));
+    let branch_entries = rpc.response("branch-entries");
+    assert!(
+        branch_entries["data"]["tree"]
+            .as_array()
+            .expect("tree")
+            .iter()
+            .any(|row| row["on_branch"] == false)
+    );
+
+    let source_path = session_files(&home.session_dir())
+        .into_iter()
+        .find(|path| path.file_stem().and_then(|stem| stem.to_str()) == Some(source_id.as_str()))
+        .expect("source session file");
+    let source_lines = std::fs::read_to_string(&source_path)
+        .expect("source session")
+        .lines()
+        .count();
+
+    // Forking creates a new file containing only the selected branch.
+    rpc.send(json!({"id": "fork", "command": "fork_session", "entry_id": first_user}));
+    let fork = rpc.response("fork");
+    assert!(fork["success"].as_bool().unwrap(), "{fork:?}");
+    let forked_id = fork["data"]["session"]
+        .as_str()
+        .expect("forked id")
+        .to_owned();
+    assert_ne!(forked_id, source_id);
+    assert_eq!(
+        std::fs::read_to_string(&source_path)
+            .expect("source session")
+            .lines()
+            .count(),
+        source_lines
+    );
+    rpc.send(json!({"id": "fork-entries", "command": "get_entries"}));
+    let forked_entries = rpc.response("fork-entries");
+    assert_eq!(forked_entries["data"]["parent_session"], source_id.as_str());
+    assert_eq!(forked_entries["data"]["session"], forked_id.as_str());
+
+    // Cloning copies the current tree into another new file.
+    rpc.send(json!({"id": "clone", "command": "clone_session"}));
+    let clone = rpc.response("clone");
+    assert!(clone["success"].as_bool().unwrap(), "{clone:?}");
+    let cloned_id = clone["data"]["session"]
+        .as_str()
+        .expect("cloned id")
+        .to_owned();
+    assert_ne!(cloned_id, forked_id);
+    rpc.send(json!({"id": "clone-entries", "command": "get_entries"}));
+    let cloned_entries = rpc.response("clone-entries");
+    assert_eq!(cloned_entries["data"]["parent_session"], forked_id.as_str());
+    assert_eq!(
+        cloned_entries["data"]["entries"]
+            .as_array()
+            .expect("entries")
+            .len(),
+        forked_entries["data"]["entries"]
+            .as_array()
+            .expect("entries")
+            .len()
+    );
 
     rpc.send(json!({"id": "stop", "command": "shutdown"}));
     assert!(rpc.response("stop")["success"].as_bool().unwrap());

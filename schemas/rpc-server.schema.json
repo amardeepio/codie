@@ -80,6 +80,16 @@
           "const": "subagents",
           "description": "Subagent delegation status and controls.",
           "type": "string"
+        },
+        {
+          "const": "sessions",
+          "description": "Session branching, cloning, and compaction controls.",
+          "type": "string"
+        },
+        {
+          "const": "plan_mode",
+          "description": "Explicit plan mode: read-only tools while the client opts in.",
+          "type": "string"
         }
       ]
     },
