@@ -10,7 +10,7 @@ codie --mode rpc --provider deepseek
 The first two records are the version handshake and the session header:
 
 ```json
-{"type":"rpc_ready","version":2,"features":["permissions","auth","catalog","config","attachments","subagents"]}
+{"type":"rpc_ready","version":2,"features":["permissions","auth","catalog","config","attachments","subagents","sessions","plan_mode"]}
 {"type":"session","version":1,"id":"...","timestamp":"...","cwd":"/path/to/project"}
 ```
 
@@ -36,8 +36,9 @@ the same as [`--mode json`](../../schemas/json-events.schema.json).
 | `follow_up` | `message`, optional `attachments` | Queues a message after the active run |
 | `abort` | — | Cancels the active run |
 | `set_permission_mode` | `mode`: `headless`, `ask`, `allow` | Changes how mutating tools are authorized |
+| `set_plan_mode` | `enabled` | Opt into read-only planning; rejected while a run is active |
 | `permission_response` | `request_id`, `decision` | Answers a pending `permission_request` |
-| `get_state` | — | Model, thinking, session, activity, tokens |
+| `get_state` | — | Model, thinking, plan mode, session, activity, tokens |
 | `get_catalog` | — | Selectable models, providers, and the current selection |
 | `get_themes` | — | Built-in palettes as semantic hex colors |
 | `get_config` | — | Effective configuration and paths, without secrets |
@@ -49,18 +50,21 @@ the same as [`--mode json`](../../schemas/json-events.schema.json).
 | `set_subagents` | optional `mode`, optional `parallel` | Changes the session mode or concurrency |
 | `cancel_subagent` | `call_id` | Cancels one queued or running child |
 | `get_messages` | — | Transcript messages, excluding the system prompt |
-| `get_entries` | — | Session entry tree |
-| `get_session_stats` | — | Counts, tokens, context, last usage |
+| `get_entries` | — | Session entries plus branch markers and tree rows |
+| `get_session_stats` | — | Counts, context, branch totals, and usage by kind |
 | `new_session` | — | Starts a new session |
 | `set_model` | `model`, optional `provider` | Changes the model; provider changes require a restart |
 | `set_thinking` | `level` | Changes the reasoning level |
 | `compact` | optional `instructions` | Compacts the context once |
+| `set_leaf` | optional `entry_id` | Moves the branch pointer to an entry (or the root) |
+| `fork_session` | optional `entry_id` | Creates a new session from the branch at an entry |
+| `clone_session` | — | Copies every entry into a new session |
 | `export_html` | optional `path` | Writes a self-contained HTML transcript |
 | `shutdown` | — | Cancels the run and exits after it settles |
 
 Failures return `success: false` and a stable `error.code`, for example `no_active_run`, `run_active`,
-`invalid_argument`, `bad_request`, `unknown_permission`, `unknown_provider`, `no_key_required`, `invalid_key`, or
-`auth_failed`.
+`invalid_argument`, `bad_request`, `unknown_permission`, `unknown_provider`, `no_key_required`, `invalid_key`,
+`auth_failed`, `invalid_entry`, `fork_failed`, or `clone_failed`.
 
 ## Permissions
 
@@ -89,6 +93,19 @@ Answer with `allow_once`, `allow_always`, or `deny`:
 `allow_always` covers the tool for the rest of the session. Aborting, shutting down, closing stdin, or dropping the
 answer denies every pending request. `mode: "allow"` approves everything without asking, matching the TUI's
 full-access mode; use it only with a deliberate user action.
+
+## Plan mode
+
+`set_plan_mode` is an independent opt-in switch and defaults to off. While it is on, only read-only
+tools run: mutating calls return a plan-mode tool error without emitting a `permission_request`, and
+the system prompt asks the model to inspect the repository and present a plan. It does not change
+the permission mode, so turning it off restores the previous `ask`/`allow` behavior. `get_state`
+reports the current value as `plan_mode`. A new session resets it to off.
+
+```json
+{"command":"set_plan_mode","enabled":true}
+{"type":"response","command":"set_plan_mode","success":true,"data":{"enabled":true}}
+```
 
 ## Credentials
 

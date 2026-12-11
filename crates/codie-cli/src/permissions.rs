@@ -11,7 +11,7 @@
 //! or dropping the receiver denies the call.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -173,6 +173,9 @@ pub(crate) struct RpcToolbox {
     registry: Arc<dyn Toolbox>,
     policy: Policy,
     gate: PermissionGate,
+    /// Independent from the permission mode: while true, mutating tools are
+    /// refused even in `allow` mode.
+    plan: Arc<AtomicBool>,
 }
 
 impl RpcToolbox {
@@ -181,11 +184,13 @@ impl RpcToolbox {
         registry: Arc<dyn Toolbox>,
         allowed: impl IntoIterator<Item = String>,
         gate: PermissionGate,
+        plan: Arc<AtomicBool>,
     ) -> Self {
         Self {
             registry,
             policy: Policy::headless(allowed),
             gate,
+            plan,
         }
     }
 
@@ -198,6 +203,7 @@ impl RpcToolbox {
             pre_allowed: self.policy.allow.contains(inner.name()),
             inner,
             gate: self.gate.clone(),
+            plan: Arc::clone(&self.plan),
         })
     }
 }
@@ -209,6 +215,7 @@ impl Toolbox for RpcToolbox {
             inner,
             gate: self.gate.clone(),
             pre_allowed: self.policy.allow.contains(name),
+            plan: Arc::clone(&self.plan),
         }))
     }
 
@@ -219,6 +226,9 @@ impl Toolbox for RpcToolbox {
     fn denial(&self, name: &str) -> Option<String> {
         if is_read_only(name) {
             return None;
+        }
+        if self.plan.load(Ordering::Relaxed) {
+            return Some(PLAN_MODE_DENIAL.to_owned());
         }
         if self.policy.deny.contains(name) {
             return self.policy.denial(name);
@@ -233,10 +243,14 @@ impl Toolbox for RpcToolbox {
     }
 }
 
+pub(crate) const PLAN_MODE_DENIAL: &str =
+    "Plan mode is on. Switch to Build mode before editing files or running commands.";
+
 struct GatedTool {
     inner: Arc<dyn Tool>,
     gate: PermissionGate,
     pre_allowed: bool,
+    plan: Arc<AtomicBool>,
 }
 
 #[async_trait]
@@ -267,6 +281,9 @@ impl Tool for GatedTool {
         context: &ToolContext,
         updates: Option<mpsc::UnboundedSender<ToolProgress>>,
     ) -> ToolResult {
+        if self.plan.load(Ordering::Relaxed) && !is_read_only(&call.name) {
+            return ToolResult::error(PLAN_MODE_DENIAL);
+        }
         let needs_decision = !self.pre_allowed
             && !is_read_only(&call.name)
             && self.gate.mode() != PermissionMode::Allow;
@@ -368,7 +385,35 @@ mod tests {
             }),
             Vec::new(),
             gate,
+            Arc::new(AtomicBool::new(false)),
         )
+    }
+
+    #[tokio::test]
+    #[spec("PROTO-007")]
+    async fn spec_proto_007_plan_mode_denies_mutations_without_prompting() {
+        let (sender, mut receiver) = mpsc::unbounded_channel();
+        let gate = PermissionGate::new(sender, Vec::new());
+        gate.set_mode(PermissionMode::Allow);
+        let toolbox = toolbox(gate);
+        toolbox.plan.store(true, AtomicOrdering::Relaxed);
+
+        assert!(toolbox.denial("edit").is_some());
+        assert!(toolbox.denial("read").is_none());
+
+        let result = toolbox
+            .get("edit")
+            .expect("tool")
+            .execute(&call(), &context(), None)
+            .await;
+        assert!(result.is_error);
+        assert!(
+            result.content[0]
+                .as_text()
+                .expect("text result")
+                .contains("Plan mode")
+        );
+        assert!(receiver.try_recv().is_err());
     }
 
     #[tokio::test]

@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 use anyhow::{Context, Result};
 use codie_ai::{AuthStore, Model, auth_status, fallback_model, find_model, provider};
@@ -36,6 +36,10 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use crate::permissions::{PermissionGate, PermissionPrompt, RpcToolbox};
+
+const PLAN_MODE_DIRECTIVE: &str = "<plan_mode>
+Plan mode is ON. Do not edit files, run shell commands, or call any mutating tool. Inspect the repository, ask clarifying questions when needed, and present a concrete, step-by-step plan. The user can switch to Build mode to execute it.
+</plan_mode>";
 
 /// Everything the RPC server needs from the run setup.
 pub(crate) struct RpcOptions {
@@ -71,6 +75,17 @@ struct ActiveRun {
     cancel: CancellationToken,
 }
 
+/// Reports whether a run ended on a provider context-overflow error.
+fn overflow_in(messages: &[Message]) -> bool {
+    messages
+        .iter()
+        .rev()
+        .find_map(Message::as_assistant)
+        .is_some_and(|assistant| {
+            codie_tui::compaction::is_context_overflow(&Message::Assistant(assistant.clone()))
+        })
+}
+
 struct State {
     options: RpcOptions,
     agent: Arc<Agent>,
@@ -92,12 +107,20 @@ struct State {
     subagent_config: SubagentConfig,
     subagent_mode: DelegationMode,
     subagent_force_once: bool,
+    /// Set once a run has been recovered from a context overflow, so a second
+    /// overflow in the same turn is surfaced instead of retried (`CTX-006`).
+    overflow_recovered: bool,
+    /// Opt-in planning mode, independent of the permission mode.
+    plan_mode: bool,
+    /// Shared read-only switch enforced by every gated tool.
+    plan: Arc<AtomicBool>,
 }
 
 /// Runs the RPC server until stdin closes, `shutdown`, or a signal.
 pub(crate) async fn run(options: RpcOptions) -> Result<u8> {
     let (permission_tx, mut permission_rx) = mpsc::unbounded_channel();
     let gate = PermissionGate::new(permission_tx, options.allowed.clone());
+    let plan = Arc::new(AtomicBool::new(false));
     // The permission wrapper is the parent toolbox for children and the outer
     // layer for the root, so `task` itself is gated like any mutating tool
     // (`SEC-009`) while children inherit the same policy (`AGENT-022`).
@@ -105,6 +128,7 @@ pub(crate) async fn run(options: RpcOptions) -> Result<u8> {
         Arc::clone(&options.toolbox),
         options.allowed.clone(),
         gate.clone(),
+        Arc::clone(&plan),
     ));
     let parent_toolbox: Arc<dyn Toolbox> = permission.clone();
 
@@ -164,6 +188,7 @@ pub(crate) async fn run(options: RpcOptions) -> Result<u8> {
                 subagents,
                 options.allowed.clone(),
                 gate.clone(),
+                Arc::clone(&plan),
             ))
         }
         None => Arc::clone(&parent_toolbox),
@@ -195,6 +220,9 @@ pub(crate) async fn run(options: RpcOptions) -> Result<u8> {
         subagent_config,
         subagent_mode,
         subagent_force_once: false,
+        overflow_recovered: false,
+        plan_mode: false,
+        plan,
     };
     state.take_options();
     // The system prompt must be built from the assembled toolbox (including
@@ -259,7 +287,7 @@ pub(crate) async fn run(options: RpcOptions) -> Result<u8> {
             }
             event = next_event(&mut state.active) => {
                 if let Some(event) = event {
-                    state.handle_event(event)?;
+                    state.handle_event(event).await?;
                 } else {
                     state.finish_run(RunStatus::Error)?;
                 }
@@ -390,6 +418,7 @@ impl State {
                 }
             }
             RpcCommand::SetPermissionMode { mode } => self.set_permission_mode(id, command, mode),
+            RpcCommand::SetPlanMode { enabled } => self.set_plan_mode(id, command, enabled),
             RpcCommand::PermissionResponse {
                 request_id,
                 decision,
@@ -425,6 +454,11 @@ impl State {
             RpcCommand::Compact { instructions } => {
                 self.compact(id, command, instructions.as_deref()).await
             }
+            RpcCommand::SetLeaf { entry_id } => self.set_leaf(id, command, entry_id.as_deref()),
+            RpcCommand::ForkSession { entry_id } => {
+                self.fork_session(id, command, entry_id.as_deref()).await
+            }
+            RpcCommand::CloneSession => self.clone_session(id, command).await,
             RpcCommand::ExportHtml { path } => self.export_html(id, command, path.as_deref()),
             RpcCommand::Shutdown => {
                 self.shutdown_requested = true;
@@ -538,7 +572,12 @@ impl State {
 
         let cancel = CancellationToken::new();
         let config = self.agent_config(cancel.clone())?;
+        // CTX-001: compact before the request when history plus prompt no longer
+        // fit the reserve budget, so a long session does not fail on the
+        // provider's context limit.
+        self.compact_before_run(&prompt).await?;
         let stream = self.agent.run(prompt, self.history.clone(), config);
+        self.overflow_recovered = false;
         self.active = Some(ActiveRun { stream, cancel });
         self.respond(RpcResponse::success(
             id,
@@ -592,6 +631,34 @@ impl State {
             id,
             command,
             json!({"mode": mode.as_str()}),
+        ))
+    }
+
+    fn set_plan_mode(&mut self, id: Option<String>, command: &str, enabled: bool) -> Result<()> {
+        if self.active.is_some() {
+            return self.respond(RpcResponse::failure(
+                id,
+                command,
+                "run_active",
+                "toggle plan mode after the active run settles",
+            ));
+        }
+        self.plan_mode = enabled;
+        self.plan.store(enabled, Ordering::Relaxed);
+        if let Err(error) = self.ensure_system_message() {
+            self.plan_mode = !enabled;
+            self.plan.store(!enabled, Ordering::Relaxed);
+            return self.respond(RpcResponse::failure(
+                id,
+                command,
+                "plan_mode_failed",
+                error.to_string(),
+            ));
+        }
+        self.respond(RpcResponse::success(
+            id,
+            command,
+            json!({"enabled": enabled}),
         ))
     }
 
@@ -1108,24 +1175,9 @@ impl State {
     }
 
     fn get_state(&self, id: Option<String>, command: &str) -> Result<()> {
-        let mut total_tokens = 0_u64;
-        let mut cost = 0_u64;
-        for message in &self.history {
-            if let Message::Assistant(assistant) = message {
-                total_tokens = total_tokens.saturating_add(assistant.usage.total_tokens);
-                cost = cost.saturating_add(assistant.usage.cost.total);
-            }
-        }
-        // Delegated work is recorded as usage entries, not assistant messages.
-        // Include it so the desktop's totals (and `/usage`) stay truthful.
-        if let Some(session) = &self.session {
-            for entry in session.entries() {
-                if let Entry::Usage { usage, .. } = entry {
-                    total_tokens = total_tokens.saturating_add(usage.total_tokens);
-                    cost = cost.saturating_add(usage.cost.total);
-                }
-            }
-        }
+        // Usage belongs to the current branch. Summing every entry in the file
+        // double-counts branches the user has left behind.
+        let (totals, _) = summarize_usage(self.session.as_ref(), &self.history);
         self.respond(RpcResponse::success(
             id,
             command,
@@ -1136,12 +1188,13 @@ impl State {
                 "model": &self.model,
                 "context_window": self.context_window,
                 "thinking": self.thinking.as_str(),
+                "plan_mode": self.plan_mode,
                 "active": self.active.is_some(),
                 "messages": self.history.len(),
                 "estimated_tokens": self.estimated_tokens(),
                 "context_percent": self.context_percent(),
-                "total_tokens": total_tokens,
-                "cost": cost,
+                "total_tokens": totals.total_tokens,
+                "cost": totals.cost.total,
             }),
         ))
     }
@@ -1165,17 +1218,38 @@ impl State {
             .as_ref()
             .map(|session| session.entries())
             .unwrap_or_default();
+        let tree = self.session.as_ref().map(|session| {
+            session
+                .tree()
+                .into_iter()
+                .map(|row| {
+                    json!({
+                        "id": row.id,
+                        "parent_id": row.parent_id,
+                        "depth": row.depth,
+                        "on_branch": row.on_branch,
+                        "kind": row.kind,
+                        "description": row.description,
+                    })
+                })
+                .collect::<Vec<_>>()
+        });
         self.respond(RpcResponse::success(
             id,
             command,
             json!({
                 "session": self.session.as_ref().map(Session::id),
+                "parent_session": self.session.as_ref().and_then(Session::parent_session),
+                "leaf": self.session.as_ref().and_then(Session::leaf),
+                "leaf_target": self.session.as_ref().and_then(Session::leaf_target),
                 "entries": entries,
+                "tree": tree.unwrap_or_default(),
             }),
         ))
     }
 
     fn get_session_stats(&self, id: Option<String>, command: &str) -> Result<()> {
+        let (totals, by_kind) = summarize_usage(self.session.as_ref(), &self.history);
         self.respond(RpcResponse::success(
             id,
             command,
@@ -1187,6 +1261,8 @@ impl State {
                 "context_window": self.context_window,
                 "context_percent": self.context_percent(),
                 "usage": self.session.as_ref().and_then(Session::last_usage),
+                "totals": totals,
+                "by_kind": by_kind,
             }),
         ))
     }
@@ -1205,6 +1281,8 @@ impl State {
             .session_shutdown("new session")
             .await;
         self.deny_pending_permissions();
+        self.plan_mode = false;
+        self.plan.store(false, Ordering::Relaxed);
         let mut session = Session::create(&self.options.cwd, &self.options.session_dir)?;
         let system = self.system_message();
         session.append_message(&system)?;
@@ -1371,6 +1449,162 @@ impl State {
         ))
     }
 
+    /// Replaces the active session and republishes its header.
+    ///
+    /// Used by fork, clone, and any future operation that starts a new
+    /// persisted session without restarting the process.
+    async fn replace_session(&mut self, session: Session) -> Result<()> {
+        self.options
+            .extensions
+            .session_shutdown("session switch")
+            .await;
+        self.deny_pending_permissions();
+        let session_id = session.id().to_owned();
+        self.history = session.projection();
+        self.session = Some(session);
+        self.ensure_system_message()?;
+        if let Some(runtime) = &self.subagent_runtime {
+            runtime.set_parent_session_id(Some(session_id.clone()));
+        }
+        self.options
+            .extensions
+            .set_session_id(Some(session_id.clone()));
+        let session_info = ExtSessionInfo {
+            id: Some(session_id),
+            cwd: self.options.cwd.display().to_string(),
+            model: Some(self.model.model.clone()),
+        };
+        self.options.extensions.session_start(&session_info).await;
+        self.emit_session_header()
+    }
+
+    fn set_leaf(
+        &mut self,
+        id: Option<String>,
+        command: &str,
+        entry_id: Option<&str>,
+    ) -> Result<()> {
+        if self.active.is_some() {
+            return self.respond(RpcResponse::failure(
+                id,
+                command,
+                "run_active",
+                "abort the active run before switching branches",
+            ));
+        }
+        let Some(session) = self.session.as_mut() else {
+            return self.respond(RpcResponse::failure(
+                id,
+                command,
+                "no_session",
+                "branch switching requires a persisted session",
+            ));
+        };
+        if let Err(error) = session.set_leaf(entry_id) {
+            return self.respond(RpcResponse::failure(
+                id,
+                command,
+                "invalid_entry",
+                error.to_string(),
+            ));
+        }
+        let session_id = session.id().to_owned();
+        let leaf = session.leaf().map(str::to_owned);
+        self.history = session.projection();
+        let messages = self.history.len();
+        self.ensure_system_message()?;
+        self.respond(RpcResponse::success(
+            id,
+            command,
+            json!({"session": session_id, "leaf": leaf, "messages": messages}),
+        ))
+    }
+
+    async fn fork_session(
+        &mut self,
+        id: Option<String>,
+        command: &str,
+        entry_id: Option<&str>,
+    ) -> Result<()> {
+        if self.active.is_some() {
+            return self.respond(RpcResponse::failure(
+                id,
+                command,
+                "run_active",
+                "abort the active run before forking the session",
+            ));
+        }
+        let forked = match self.session.as_ref() {
+            Some(session) => {
+                session.fork_at(entry_id, &self.options.cwd, &self.options.session_dir)
+            }
+            None => {
+                return self.respond(RpcResponse::failure(
+                    id,
+                    command,
+                    "no_session",
+                    "forking requires a persisted session",
+                ));
+            }
+        };
+        match forked {
+            Ok(session) => {
+                let session_id = session.id().to_owned();
+                self.replace_session(session).await?;
+                self.respond(RpcResponse::success(
+                    id,
+                    command,
+                    json!({"session": session_id, "messages": self.history.len()}),
+                ))
+            }
+            Err(error) => self.respond(RpcResponse::failure(
+                id,
+                command,
+                "fork_failed",
+                error.to_string(),
+            )),
+        }
+    }
+
+    async fn clone_session(&mut self, id: Option<String>, command: &str) -> Result<()> {
+        if self.active.is_some() {
+            return self.respond(RpcResponse::failure(
+                id,
+                command,
+                "run_active",
+                "abort the active run before cloning the session",
+            ));
+        }
+        let cloned = match self.session.as_ref() {
+            Some(session) => session.clone_session(&self.options.cwd, &self.options.session_dir),
+            None => {
+                return self.respond(RpcResponse::failure(
+                    id,
+                    command,
+                    "no_session",
+                    "cloning requires a persisted session",
+                ));
+            }
+        };
+        match cloned {
+            Ok(session) => {
+                let session_id = session.id().to_owned();
+                self.replace_session(session).await?;
+                self.respond(RpcResponse::success(
+                    id,
+                    command,
+                    json!({"session": session_id, "messages": self.history.len()}),
+                ))
+            }
+            Err(error) => self.respond(RpcResponse::failure(
+                id,
+                command,
+                "clone_failed",
+                error.to_string(),
+            )),
+        }
+    }
+
     fn export_html(&self, id: Option<String>, command: &str, path: Option<&str>) -> Result<()> {
         let Some(session) = self.session.as_ref() else {
             return self.respond(RpcResponse::failure(
@@ -1398,7 +1632,106 @@ impl State {
         ))
     }
 
-    fn handle_event(&mut self, event: AgentEvent) -> Result<()> {
+    /// Compacts the session when history plus the pending prompt would exceed
+    /// the reserve budget (`CTX-001`).
+    ///
+    /// A failed summary is reported on stderr and does not block the request:
+    /// the provider may still accept it, and [`Self::recover_overflow`] covers
+    /// the case where it does not.
+    async fn compact_before_run(&mut self, prompt: &Message) -> Result<()> {
+        let has_history = self
+            .history
+            .iter()
+            .any(|message| !matches!(message, Message::System(_)));
+        if !has_history
+            || !codie_tui::compaction::needs_compaction(
+                &self.history,
+                prompt,
+                self.context_window,
+            )
+        {
+            return Ok(());
+        }
+        if self.compact_history(None).await? {
+            eprintln!("Compacted the context before the request.");
+        }
+        Ok(())
+    }
+
+    /// Runs one automatic compaction and applies it to the session.
+    ///
+    /// Returns `Ok(false)` without touching the transcript when there is no
+    /// session or the summary failed.
+    async fn compact_history(&mut self, instructions: Option<&str>) -> Result<bool> {
+        let Some(session_id) = self.session.as_ref().map(|session| session.id().to_owned()) else {
+            return Ok(false);
+        };
+        let input_limit = self
+            .context_window
+            .saturating_sub(codie_tui::compaction::DEFAULT_RESERVE_TOKENS)
+            .clamp(4_000, 200_000);
+
+        let outcome = codie_tui::compaction::summarize(
+            Arc::clone(&self.options.client),
+            self.model.clone(),
+            self.thinking,
+            &self.history,
+            instructions,
+            Some(session_id),
+            input_limit,
+        )
+        .await;
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                eprintln!("warning: automatic compaction failed: {error}");
+                return Ok(false);
+            }
+        };
+
+        let Some(session) = self.session.as_mut() else {
+            return Ok(false);
+        };
+        self.history = codie_tui::compaction::apply(session, &outcome, instructions)
+            .map_err(anyhow::Error::msg)?;
+        Ok(true)
+    }
+
+    /// Recovers from a terminal context-overflow error (`CTX-006`).
+    ///
+    /// Hides the failed assistant message, compacts, and resumes the same
+    /// transcript without duplicating the user prompt. Returns `Ok(false)` when
+    /// recovery is impossible, so the caller surfaces the failure instead.
+    async fn recover_overflow(&mut self) -> Result<bool> {
+        {
+            let Some(session) = self.session.as_mut() else {
+                return Ok(false);
+            };
+            if let Some(leaf) = session.leaf_target().map(str::to_owned)
+                && session
+                    .entries()
+                    .iter()
+                    .any(|entry| entry.id() == leaf && entry.message().is_some())
+            {
+                session.append_context_edit(&leaf, None)?;
+            }
+            self.history = session.projection();
+        }
+
+        if !self.compact_history(None).await? {
+            return Ok(false);
+        }
+
+        let cancel = CancellationToken::new();
+        let config = self.agent_config(cancel.clone())?;
+        let stream = self.agent.resume(self.history.clone(), config);
+        self.overflow_recovered = true;
+        self.active = Some(ActiveRun { stream, cancel });
+        eprintln!("Context overflow recovered; retrying once.");
+        Ok(true)
+    }
+
+    async fn handle_event(&mut self, event: AgentEvent) -> Result<()> {
         if let AgentEvent::MessageEnd { message } = &event {
             if let Some(session) = self.session.as_mut() {
                 session.append_message(message)?;
@@ -1422,7 +1755,18 @@ impl State {
 
         match &event {
             AgentEvent::AgentEnd { messages, status } => {
-                self.history = messages.clone();
+                // CTX-006: one compaction and one retry per run. A recovered run
+                // stays one run for the client, so the terminal records are only
+                // emitted when there is nothing left to try.
+                let overflow = *status == RunStatus::Error
+                    && !self.overflow_recovered
+                    && overflow_in(messages);
+                if overflow && self.recover_overflow().await? {
+                    return Ok(());
+                }
+                if !overflow {
+                    self.history = messages.clone();
+                }
                 let aborted = *status == RunStatus::Aborted;
                 self.emit(&event)?;
                 self.active = None;
@@ -1457,11 +1801,21 @@ impl State {
     }
 
     fn render_system_message(&self, declarations: Vec<ToolDecl>) -> Message {
+        let append = if self.plan_mode {
+            Some(match self.options.append.as_deref() {
+                Some(existing) if !existing.trim().is_empty() => {
+                    format!("{existing}\n\n{PLAN_MODE_DIRECTIVE}")
+                }
+                _ => PLAN_MODE_DIRECTIVE.to_owned(),
+            })
+        } else {
+            self.options.append.clone()
+        };
         let input = PromptInput {
             cwd: self.options.cwd.clone(),
             tools: declarations.clone(),
             preamble: self.options.preamble.clone(),
-            append: self.options.append.clone(),
+            append,
             skills: self.options.customizations.skills().to_vec(),
             project_context: load_project_context(&self.options.cwd),
             project_memory: load_project_memory(&self.options.cwd),
@@ -1602,6 +1956,81 @@ fn subagent_usage(details: &Value) -> Option<Usage> {
             ..Cost::default()
         },
     })
+}
+
+/// Adds one usage record into an accumulator.
+fn add_usage(total: &mut Usage, usage: &Usage) {
+    total.input = total.input.saturating_add(usage.input);
+    total.output = total.output.saturating_add(usage.output);
+    total.cache_read = total.cache_read.saturating_add(usage.cache_read);
+    total.cache_write = total.cache_write.saturating_add(usage.cache_write);
+    if usage.reasoning.is_some() {
+        total.reasoning = Some(
+            total
+                .reasoning
+                .unwrap_or(0)
+                .saturating_add(usage.reasoning.unwrap_or(0)),
+        );
+    }
+    total.cost.input = total.cost.input.saturating_add(usage.cost.input);
+    total.cost.output = total.cost.output.saturating_add(usage.cost.output);
+    total.cost.cache_read = total.cost.cache_read.saturating_add(usage.cost.cache_read);
+    total.cost.cache_write = total
+        .cost
+        .cache_write
+        .saturating_add(usage.cost.cache_write);
+    total.cost.total_from_provider |= usage.cost.total_from_provider;
+    total.recompute_total();
+    total.cost.recompute_total();
+}
+
+/// Sums usage on the current branch and groups it by entry kind.
+///
+/// Assistant messages count as `chat`; standalone [`Entry::Usage`] records keep
+/// their own kind (for example `compaction` or `subagent`). Entries on
+/// abandoned branches are excluded so the totals match the transcript the user
+/// is looking at.
+fn summarize_usage(
+    session: Option<&Session>,
+    history: &[Message],
+) -> (Usage, std::collections::BTreeMap<String, Usage>) {
+    let mut totals = Usage::default();
+    let mut by_kind = std::collections::BTreeMap::new();
+
+    match session {
+        Some(session) => {
+            for entry in session.branch() {
+                if let Some(Message::Assistant(assistant)) = entry.message()
+                    && !assistant.usage.is_zero()
+                {
+                    add_usage(&mut totals, &assistant.usage);
+                    add_usage(
+                        by_kind.entry("chat".to_owned()).or_default(),
+                        &assistant.usage,
+                    );
+                }
+                if let Entry::Usage { kind, usage, .. } = entry {
+                    add_usage(&mut totals, usage);
+                    add_usage(by_kind.entry(kind.clone()).or_default(), usage);
+                }
+            }
+        }
+        None => {
+            for message in history {
+                if let Message::Assistant(assistant) = message
+                    && !assistant.usage.is_zero()
+                {
+                    add_usage(&mut totals, &assistant.usage);
+                    add_usage(
+                        by_kind.entry("chat".to_owned()).or_default(),
+                        &assistant.usage,
+                    );
+                }
+            }
+        }
+    }
+
+    (totals, by_kind)
 }
 
 fn history_tokens(history: &[Message]) -> u64 {

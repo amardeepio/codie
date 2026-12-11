@@ -43,12 +43,16 @@ pub enum RpcFeature {
     Attachments,
     /// Subagent delegation status and controls.
     Subagents,
+    /// Session branching, cloning, and compaction controls.
+    Sessions,
+    /// Explicit plan mode: read-only tools while the client opts in.
+    PlanMode,
 }
 
 impl RpcFeature {
     /// Every feature this build supports, in documentation order.
     #[must_use]
-    pub const fn all() -> [Self; 6] {
+    pub const fn all() -> [Self; 8] {
         [
             Self::Permissions,
             Self::Auth,
@@ -56,6 +60,8 @@ impl RpcFeature {
             Self::Config,
             Self::Attachments,
             Self::Subagents,
+            Self::Sessions,
+            Self::PlanMode,
         ]
     }
 }
@@ -229,6 +235,14 @@ pub enum RpcCommand {
         /// One of `headless`, `ask`, or `allow`.
         mode: PermissionMode,
     },
+    /// Turn plan mode on or off for the session.
+    ///
+    /// While enabled, only read-only tools are allowed and the system prompt
+    /// asks for a plan instead of edits. Independent of [`PermissionMode`].
+    SetPlanMode {
+        /// True to constrain the agent to planning.
+        enabled: bool,
+    },
     /// Answer a pending `permission_request`.
     PermissionResponse {
         /// Identifier from the `permission_request` record.
@@ -312,6 +326,25 @@ pub enum RpcCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         instructions: Option<String>,
     },
+    /// Move the current branch pointer to an existing entry.
+    ///
+    /// The session file is unchanged except for a persisted leaf marker; the
+    /// response reports the new projection size.
+    SetLeaf {
+        /// Entry to branch from, or omit to reset to an empty branch.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entry_id: Option<String>,
+    },
+    /// Create a new session file containing the branch at `entry_id`.
+    ///
+    /// The source session is never modified.
+    ForkSession {
+        /// Entry to branch from, or omit for the current leaf.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entry_id: Option<String>,
+    },
+    /// Copy every entry of the current session into a new session file.
+    CloneSession,
     /// Export the current session as a self-contained HTML file.
     ExportHtml {
         /// Destination path. Defaults to `codie-session-<id>.html` in the cwd.
@@ -332,6 +365,7 @@ impl RpcCommand {
             Self::FollowUp { .. } => "follow_up",
             Self::Abort => "abort",
             Self::SetPermissionMode { .. } => "set_permission_mode",
+            Self::SetPlanMode { .. } => "set_plan_mode",
             Self::PermissionResponse { .. } => "permission_response",
             Self::GetState => "get_state",
             Self::GetCatalog => "get_catalog",
@@ -351,6 +385,9 @@ impl RpcCommand {
             Self::SetModel { .. } => "set_model",
             Self::SetThinking { .. } => "set_thinking",
             Self::Compact { .. } => "compact",
+            Self::SetLeaf { .. } => "set_leaf",
+            Self::ForkSession { .. } => "fork_session",
+            Self::CloneSession => "clone_session",
             Self::ExportHtml { .. } => "export_html",
             Self::Shutdown => "shutdown",
         }
@@ -710,6 +747,10 @@ mod tests {
                 },
             ),
             (
+                json!({"command": "set_plan_mode", "enabled": true}),
+                RpcCommand::SetPlanMode { enabled: true },
+            ),
+            (
                 json!({
                     "command": "permission_response",
                     "request_id": "p1",
@@ -818,6 +859,7 @@ mod tests {
                 },
                 "set_permission_mode",
             ),
+            (RpcCommand::SetPlanMode { enabled: true }, "set_plan_mode"),
             (
                 RpcCommand::PermissionResponse {
                     request_id: "p".into(),
@@ -869,6 +911,19 @@ mod tests {
             (RpcCommand::GetEntries, "get_entries"),
             (RpcCommand::GetSessionStats, "get_session_stats"),
             (RpcCommand::NewSession, "new_session"),
+            (
+                RpcCommand::SetLeaf {
+                    entry_id: Some("ab".into()),
+                },
+                "set_leaf",
+            ),
+            (
+                RpcCommand::ForkSession {
+                    entry_id: Some("ab".into()),
+                },
+                "fork_session",
+            ),
+            (RpcCommand::CloneSession, "clone_session"),
             (RpcCommand::Shutdown, "shutdown"),
         ];
         for (command, name) in commands {
@@ -900,7 +955,9 @@ mod tests {
                 "catalog",
                 "config",
                 "attachments",
-                "subagents"
+                "subagents",
+                "sessions",
+                "plan_mode"
             ])
         );
         assert_eq!(
