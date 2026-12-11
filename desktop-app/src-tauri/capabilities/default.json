@@ -1,0 +1,12 @@
+{
+  "identifier": "default",
+  "description": "Core permissions for Codie windows.",
+  "windows": ["*"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:webview:allow-create-webview-window",
+    "dialog:allow-open",
+    "dialog:allow-save"
+  ]
+}

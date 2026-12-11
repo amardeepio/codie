@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.TSFile*
+src-tauri/target/
+src-tauri/gen/
+src-tauri/binaries/
+*.local
+.DS_Store
+
+# Local working notes; not part of the published app
+plan.md
+implemented.md

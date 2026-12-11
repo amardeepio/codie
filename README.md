@@ -18,7 +18,8 @@ a small event-driven core, an append-only session tree, and one OpenAI-compatibl
 `codie`.
 
 **Stable release `0.9.6`.** The one-shot agent, interactive TUI, sessions, customization, automation, extensions,
-subagent delegation, RPC v2, and MCP client support work end to end. See [`ROADMAP.md`](ROADMAP.md) and
+subagent delegation, RPC v2, and MCP client support work end to end. A native desktop client
+([`desktop-app/`](desktop-app/)) ships as a preview. See [`ROADMAP.md`](ROADMAP.md) and
 [`docs/src/`](docs/src/).
 
 <p align="center">
@@ -99,6 +100,31 @@ Environment and configuration use `CODIE_PROVIDER`, `CODIE_MODEL`, `CODIE_THINKI
 `CODIE_ALLOW`, `CODIE_BASE_URL`, `CODIE_CONFIG_DIR`, `CODIE_DATA_DIR`, `CODIE_CACHE_DIR`, `CODIE_SESSION_DIR`,
 `CODIE_ENV_FILE`, and `CODIE_NO_UPDATE_CHECK`. Copy [`.env.example`](.env.example) to `.env` for local overrides;
 process environment wins.
+
+## Desktop app
+
+[`desktop-app/`](desktop-app/) is a native Codie client built with Tauri 2 and React. It talks to the
+same agent over `codie --mode rpc`, so sessions, tools, permissions, subagents, and configuration are
+shared with the CLI. The UI adds a transcript with tool cards and diffs, review comments, an editor
+with change tracking, Changes/Files/Inspector/Terminal panes, Plan/Build mode, and a resizable
+session sidebar. macOS 13+ is the supported target; Windows and Linux builds are not promoted yet.
+
+Build the CLI first (the app supervises it as a sidecar), then start the desktop shell:
+
+```bash
+cargo build -p codie-cli
+
+cd desktop-app
+pnpm install
+pnpm tauri dev
+```
+
+Requirements: Xcode Command Line Tools, Node 22 with pnpm 10, and Rust 1.91 (the desktop directory
+pins its own toolchain; the CLI workspace uses 1.88).
+
+For a local `.app`/`.dmg`, build a release sidecar into `src-tauri/binaries/` and run
+`pnpm tauri build`. That directory is gitignored; the full recipe is in
+[`desktop-app/README.md`](desktop-app/README.md#build-a-bundle).
 
 ## MCP servers
 
@@ -218,10 +244,14 @@ See [`benchmark/REPORT.md`](benchmark/REPORT.md) for per-task timings and confid
 
 See [`docs/src/platforms.md`](docs/src/platforms.md) and [`docs/src/terminals.md`](docs/src/terminals.md).
 
+A native desktop client lives in [`desktop-app/`](desktop-app/) (macOS 13+, preview; local bundles are
+unsigned).
+
 ## Documentation
 
 - [`docs/src/`](docs/src/) — quickstart, installation, Windows, architecture, configuration, TUI, sessions, RPC,
   extensions, MCP servers, providers, platforms, security, releases, troubleshooting.
+- [`desktop-app/README.md`](desktop-app/README.md) — native desktop client: development, architecture, and bundling.
 - [`PLAN.MD`](PLAN.MD) — scope, architecture, phases, decision log.
 - [`specs/`](specs/) — normative requirements and the specification process.
 - [`examples/extensions/`](examples/extensions/) — Python and TypeScript extensions plus minimal SDKs.
