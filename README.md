@@ -17,10 +17,10 @@ Codie is a deliberate reimplementation of the architecture proven by [`pi`](http
 a small event-driven core, an append-only session tree, and one OpenAI-compatible provider adapter. The command is
 `codie`.
 
-**Stable release `0.9.6`.** The one-shot agent, interactive TUI, sessions, customization, automation, extensions,
-subagent delegation, RPC v2, and MCP client support work end to end. A native desktop client
-([`desktop-app/`](desktop-app/)) ships as a preview. See [`ROADMAP.md`](ROADMAP.md) and
-[`docs/src/`](docs/src/).
+**Stable release `1.0.0`.** The one-shot agent, interactive TUI, sessions, customization, automation, extensions,
+subagent delegation, RPC v2, and MCP client support work end to end. `1.0.0` adds explicit Plan mode and session
+branching over RPC, plus a native desktop client ([`desktop-app/`](desktop-app/)) as a preview. See
+[`ROADMAP.md`](ROADMAP.md) and [`docs/src/`](docs/src/).
 
 <p align="center">
   <img src="assets/tui.png" alt="Codie TUI showing the startup banner and command palette" width="1000">
@@ -52,7 +52,7 @@ Pin a version or choose another directory:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/amardeepio/codie/main/install.sh \
-  | sh -s -- --version 0.9.6
+  | sh -s -- --version 1.0.0
 
 curl -fsSL https://raw.githubusercontent.com/amardeepio/codie/main/install.sh \
   | sh -s -- --bin-dir "$HOME/bin"

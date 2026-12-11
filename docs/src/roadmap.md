@@ -28,8 +28,9 @@ and live child activity, RPC v2 interactive permissions, a per-entry TUI transcr
 estimates, and a 7 KiB project-memory entry cap. `0.9.5` brought subagent delegation to RPC and GUI clients,
 attributed child permission requests to the asking agent, and moved the project to MIT-only licensing. `0.9.6`
 brings MCP client support for stdio and Streamable HTTP servers, OAuth and header authentication, live tool
-refresh, and the `codie mcp` management commands. Signing, notarization, SBOM, fuzzing, and the full terminal
-matrix remain for the `1.0.0` gate.
+refresh, and the `codie mcp` management commands. `1.0.0` adds explicit Plan mode and session branching over RPC
+and introduces the desktop app preview. Signing, notarization, SBOM, fuzzing, and the full terminal matrix remain
+open after `1.0.0`.
 
 ## Phase 0 exit criteria (met 2026-11-11)
 

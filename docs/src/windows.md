@@ -30,12 +30,12 @@ It never asks for administrator rights and never writes machine-wide settings.
 ### Pin a version
 
 ```powershell
-$env:CODIE_VERSION = "0.9.6"
+$env:CODIE_VERSION = "1.0.0"
 irm https://raw.githubusercontent.com/amardeepio/codie/main/install.ps1 | iex
 ```
 
 Release candidates are published as pre-releases. If you do not pin a version, the installer follows the newest
-published release, which may be a candidate during the `0.9.0` cycle.
+published release, which may be a candidate during a release-candidate cycle.
 
 ### Choose another directory
 
@@ -109,8 +109,8 @@ $env:Path = "$env:LOCALAPPDATA\Programs\codie;$env:Path"
 
 ### SmartScreen or antivirus blocks the download
 
-The `0.9.6` release is not code-signed yet. If your organization blocks unsigned binaries, install from
-source with a Rust 1.88 toolchain, or wait for the signed `1.0` release. Do not disable security controls
+The `1.0.0` release is not code-signed yet. If your organization blocks unsigned binaries, install from
+source with a Rust 1.88 toolchain, or wait for a signed release. Do not disable security controls
 globally.
 
 ### The installer says codie is running

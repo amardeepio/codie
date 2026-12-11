@@ -1644,11 +1644,7 @@ impl State {
             .iter()
             .any(|message| !matches!(message, Message::System(_)));
         if !has_history
-            || !codie_tui::compaction::needs_compaction(
-                &self.history,
-                prompt,
-                self.context_window,
-            )
+            || !codie_tui::compaction::needs_compaction(&self.history, prompt, self.context_window)
         {
             return Ok(());
         }
