@@ -1080,6 +1080,60 @@ fn rpc_starts_without_a_provider_key() {
     assert!(session_files.is_empty(), "{session_files:?}");
 }
 
+/// A model saved in config.toml is used verbatim even when it is not in the
+/// provider's bundled list; silently falling back hides the user's choice.
+#[test]
+fn rpc_honors_configured_model_outside_the_bundled_catalog() {
+    let home = TempHome::new().expect("temp home");
+    let work = tempfile::tempdir().expect("temp repo");
+    home.write_config(
+        "config.toml",
+        "default_provider = \"openai\"\ndefault_model = \"gpt-5\"\n",
+    )
+    .expect("write config");
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_codie"));
+    home.apply(&mut command);
+    for name in [
+        "DEEPSEEK_API_KEY",
+        "OPENROUTER_API_KEY",
+        "GEMINI_API_KEY",
+        "NEBIUS_API_KEY",
+        "OPENAI_API_KEY",
+    ] {
+        command.env_remove(name);
+    }
+    let mut child = command
+        .arg("--mode")
+        .arg("rpc")
+        .arg("--no-session")
+        .arg("--cwd")
+        .arg(work.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn codie rpc");
+
+    let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
+    let mut line = String::new();
+    stdout.read_line(&mut line).expect("read rpc_ready");
+    line.clear();
+    stdout.read_line(&mut line).expect("read session");
+
+    let mut stdin = child.stdin.take().expect("stdin");
+    writeln!(stdin, r#"{{"id":"state","command":"get_state"}}"#).expect("write state");
+    writeln!(stdin, r#"{{"id":"stop","command":"shutdown"}}"#).expect("write shutdown");
+    stdin.flush().expect("flush shutdown");
+
+    line.clear();
+    stdout.read_line(&mut line).expect("read state response");
+    let state: Value = serde_json::from_str(line.trim()).expect("state response");
+    assert_eq!(state["data"]["model"]["provider"], "openai");
+    assert_eq!(state["data"]["model"]["model"], "gpt-5");
+    assert!(child.wait().expect("wait").success());
+}
+
 fn task_script() -> Vec<String> {
     let arguments = json!({
         "description": "Audit provider retries",
