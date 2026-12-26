@@ -420,7 +420,7 @@ dependencies = [
 
 [[package]]
 name = "codie-core"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -457,7 +457,7 @@ dependencies = [
 
 [[package]]
 name = "codie-protocol"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -465,7 +465,7 @@ dependencies = [
 
 [[package]]
 name = "codie-session"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "codie-core",
  "serde",

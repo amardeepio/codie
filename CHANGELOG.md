@@ -29,6 +29,30 @@ that major series, with migrations applied on read.
 
 - Nothing yet.
 
+## [1.0.1] - 2026-12-26
+
+### Added
+
+- Desktop voice prompts: native microphone capture (`cpal`) in the Rust bridge, OpenRouter
+  transcription with silence trimming, and a live waveform pill in the composer. The transcript is
+  appended to the draft and never sent automatically.
+- Desktop read-aloud for finished assistant messages via macOS `say`, with markdown reduced to
+  speech and playback stopped when the app quits.
+- Redesigned desktop settings sheet with categorized panes (General, Models & Provider, Voice,
+  Subagents, Extensions, Editor, Advanced), per-pane save state, and remembered last pane.
+- Desktop editor context menu, session history and model option helpers, workspace file/editor
+  improvements, and generated built-in theme palettes shared with the TUI.
+- Desktop README screenshots, technology badges, preview status, and highlights.
+
+### Changed
+
+- The workspace version and publish metadata are `1.0.1`.
+
+### Fixed
+
+- The CLI honors a saved `default_model` verbatim even when it is not in the provider's bundled
+  model catalog, instead of silently falling back to another model.
+
 ## [1.0.0] - 2026-12-11
 
 First stable release. From 1.0 onward, breaking changes bump the major version, and session files stay

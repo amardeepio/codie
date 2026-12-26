@@ -34,8 +34,8 @@ and later patch releases.
 
 1. Tag:
    ```bash
-   git tag -a v1.0.0 -m "codie 1.0.0"
-   git push origin v1.0.0
+   git tag -a v1.0.1 -m "codie 1.0.1"
+   git push origin v1.0.1
    ```
 2. The release workflow builds macOS arm64, Linux arm64/x64, and Windows x64 archives, verifies the tag,
    and publishes checksums.
@@ -56,7 +56,7 @@ and later patch releases.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/amardeepio/codie/main/install.sh \
-  | sh -s -- --version 1.0.0
+  | sh -s -- --version 1.0.1
 codie --version
 codie -p --provider deepseek --model deepseek-flash "Reply with exactly: codie-ok"
 ```
@@ -64,7 +64,7 @@ codie -p --provider deepseek --model deepseek-flash "Reply with exactly: codie-o
 ### Windows
 
 ```powershell
-$env:CODIE_VERSION = "1.0.0"
+$env:CODIE_VERSION = "1.0.1"
 irm https://raw.githubusercontent.com/amardeepio/codie/main/install.ps1 | iex
 codie --version
 codie -p --provider deepseek --model deepseek-flash "Reply with exactly: codie-ok"
