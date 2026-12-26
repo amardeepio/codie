@@ -25,9 +25,13 @@ interface OnboardingDialogProps {
   onConnect: () => void;
   onSaveKey: (provider: string, key: string, verify: boolean) => void;
   onLogout: (provider: string) => void;
-  onApply: (key: string, value: string) => void;
+  onApply: (key: string, value: string) => void | Promise<boolean>;
   modelScope: ModelScope;
-  onSaveModel: (selection: { provider: string; model: string; scope: ModelScope }) => void;
+  onSaveModel: (selection: {
+    provider: string;
+    model: string;
+    scope: ModelScope;
+  }) => void | Promise<boolean>;
   onRefresh: () => void;
   onOpenConfig: () => void;
   onFinish: () => void;

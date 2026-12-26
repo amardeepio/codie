@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { planModelChange, type ModelChangeInput } from "./modelSwitch";
+import {
+  planModelChange,
+  selectionMatchesRunning,
+  type ModelChangeInput,
+} from "./modelSwitch";
 
 const idle: ModelChangeInput = {
   connected: true,
@@ -86,5 +90,18 @@ describe("planModelChange", () => {
     expect(
       planModelChange({ ...idle, connected: false, runningProvider: null, runningModel: null }),
     ).toEqual({ kind: "blocked", reason: "disconnected" });
+  });
+});
+
+describe("selectionMatchesRunning", () => {
+  it("requires both provider and model to match", () => {
+    const running = { provider: "nebius", model: "deepseek" };
+    expect(selectionMatchesRunning({ provider: "nebius", model: "deepseek" }, running)).toBe(true);
+    expect(selectionMatchesRunning({ provider: "openai", model: "deepseek" }, running)).toBe(false);
+    expect(selectionMatchesRunning({ provider: "nebius", model: "other" }, running)).toBe(false);
+  });
+
+  it("does not match when nothing has been reported yet", () => {
+    expect(selectionMatchesRunning({ provider: "nebius", model: "deepseek" }, null)).toBe(false);
   });
 });

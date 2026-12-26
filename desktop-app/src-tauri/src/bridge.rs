@@ -515,15 +515,18 @@ async fn handshake(
 
     for _ in 0..MAX_HANDSHAKE_LINES {
         line.clear();
-        let read = timeout(deadline.saturating_duration_since(Instant::now()), reader.read_line(&mut line))
-            .await
-            .map_err(|_| {
-                format!(
-                    "codie did not respond within {}s",
-                    HANDSHAKE_TIMEOUT.as_secs()
-                )
-            })?
-            .map_err(|error| format!("failed to read codie handshake: {error}"))?;
+        let read = timeout(
+            deadline.saturating_duration_since(Instant::now()),
+            reader.read_line(&mut line),
+        )
+        .await
+        .map_err(|_| {
+            format!(
+                "codie did not respond within {}s",
+                HANDSHAKE_TIMEOUT.as_secs()
+            )
+        })?
+        .map_err(|error| format!("failed to read codie handshake: {error}"))?;
 
         if read == 0 {
             let status = match child.try_wait() {

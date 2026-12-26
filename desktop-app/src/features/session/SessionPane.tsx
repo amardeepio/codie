@@ -20,7 +20,11 @@ import { FilesPane } from "../../components/panes/FilesPane";
 import { PaneFrame } from "../../components/panes/PaneFrame";
 import { WorkspaceLayout } from "../../components/panes/WorkspaceLayout";
 import { OnboardingDialog } from "../../components/OnboardingDialog";
-import { SettingsDialog } from "../../components/SettingsDialog";
+import {
+  SettingsDialog,
+  type SettingsPaneId,
+  type SettingsPaneRequest,
+} from "../../components/SettingsDialog";
 import { Sidebar } from "../../components/Sidebar";
 import { TopBar } from "../../components/TopBar";
 import { Welcome } from "../../components/Welcome";
@@ -88,11 +92,20 @@ import {
   thinkingOf,
   type Message,
   type RpcPermissionRequest,
+  type RpcResponse,
   type ServerRecord,
   type SessionState,
 } from "../../lib/protocol";
-import { THEME_STORAGE_KEY, applyTheme, resolveThemeName, type ThemePalette } from "../../lib/theme";
-import { planModelChange } from "../../lib/modelSwitch";
+import {
+  BUILTIN_THEME_PALETTES,
+  THEME_STORAGE_KEY,
+  applyTheme,
+  mergeThemePalettes,
+  resolveThemeName,
+  storedThemeName,
+  type ThemePalette,
+} from "../../lib/theme";
+import { planModelChange, selectionMatchesRunning } from "../../lib/modelSwitch";
 import {
   clearModelOverride,
   loadModelOverride,
@@ -110,10 +123,13 @@ interface Banner {
   text: string;
 }
 
-/** Where a confirmed `set_model` switch has to be recorded. */
-type ModelPersist =
-  | { kind: "config" }
-  | { kind: "workspace"; workspace: string; provider: string };
+/** One in-flight RPC request waiting for its matching response record. */
+interface ResponseWaiter {
+  match: (record: RpcResponse) => boolean;
+  resolve: (record: RpcResponse) => void;
+  reject: (error: Error) => void;
+  timer: number;
+}
 
 /** One provider/model selection from Settings. */
 interface ModelSelection {
@@ -184,6 +200,7 @@ export function SessionPane({
   const [project, setProject] = useState<ProjectInfo | null>(null);
   const [config, setConfig] = useState<EffectiveConfig | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsPaneRequest, setSettingsPaneRequest] = useState<SettingsPaneRequest | null>(null);
   const [banner, setBanner] = useState<Banner | null>(null);
   const [printing, setPrinting] = useState(false);
   const printClearTimer = useRef<number | null>(null);
@@ -232,10 +249,8 @@ export function SessionPane({
   const [searchNonce, setSearchNonce] = useState(0);
   const queueId = useRef(0);
 
-  const [themes, setThemes] = useState<ThemePalette[]>([]);
-  const [themeName, setThemeName] = useState(
-    () => localStorage.getItem(THEME_STORAGE_KEY) ?? "system",
-  );
+  const [themes, setThemes] = useState<ThemePalette[]>(() => [...BUILTIN_THEME_PALETTES]);
+  const [themeName, setThemeName] = useState(storedThemeName);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [openFileRequest, setOpenFileRequest] = useState<FilesOpenRequest | null>(null);
   const [focusSignal, setFocusSignal] = useState(0);
@@ -274,22 +289,6 @@ export function SessionPane({
   const configPathRef = useRef("");
   const restartTimer = useRef<number | null>(null);
   const restartAction = useRef<() => void>(() => {});
-  /**
-   * Model ids sent with `set_model`, and where each one must be recorded.
-   *
-   * The switch is confirmed by a response record, not by the invoke promise, so
-   * a rejected switch must not be persisted. Entries are registered before the
-   * request is sent because a response can reach the webview before the invoke
-   * promise resolves.
-   */
-  const pendingModelSwitches = useRef(new Map<string, ModelPersist>());
-  /**
-   * Model ids whose `set_config` write only persists an already-applied switch.
-   *
-   * The CLI reports that write as restart-required, so the restart is skipped
-   * for exactly these values.
-   */
-  const pendingModelPersists = useRef(new Set<string>());
   /** Per-workspace provider/model override for this tab, when it has one. */
   const [override, setOverride] = useState<ModelOverride | null>(null);
   const overrideRef = useRef<ModelOverride | null>(null);
@@ -484,6 +483,53 @@ export function SessionPane({
     }
   }, [connected, refreshLocalSettings]);
 
+  const responseWaiters = useRef<ResponseWaiter[]>([]);
+  /** Bumped for every sidecar connection so late events from an old one are ignored. */
+  const connectionGeneration = useRef(0);
+  /** Set while provider/model saves restart explicitly instead of on a timer. */
+  const orchestratingSelection = useRef(false);
+
+  const failResponseWaiters = useCallback((message: string) => {
+    const waiters = responseWaiters.current.splice(0);
+    for (const waiter of waiters) {
+      window.clearTimeout(waiter.timer);
+      waiter.reject(new Error(message));
+    }
+  }, []);
+
+  const awaitResponse = useCallback(
+    (
+      label: string,
+      match: (record: RpcResponse) => boolean,
+      send: () => Promise<unknown>,
+    ): Promise<RpcResponse> =>
+      new Promise((resolve, reject) => {
+        const waiter = {
+          match,
+          resolve,
+          reject,
+          timer: 0,
+        } as ResponseWaiter;
+        waiter.timer = window.setTimeout(() => {
+          const index = responseWaiters.current.indexOf(waiter);
+          if (index !== -1) {
+            responseWaiters.current.splice(index, 1);
+          }
+          reject(new Error(`${label} timed out`));
+        }, 10_000);
+        responseWaiters.current.push(waiter);
+        void send().catch((error: unknown) => {
+          const index = responseWaiters.current.indexOf(waiter);
+          if (index !== -1) {
+            responseWaiters.current.splice(index, 1);
+          }
+          window.clearTimeout(waiter.timer);
+          reject(error instanceof Error ? error : new Error(String(error)));
+        });
+      }),
+    [],
+  );
+
   const cancelScheduledRestart = useCallback(() => {
     if (restartTimer.current !== null) {
       window.clearTimeout(restartTimer.current);
@@ -510,6 +556,14 @@ export function SessionPane({
           return;
         }
         if (record.type === "response") {
+          const waiterIndex = responseWaiters.current.findIndex((waiter) =>
+            waiter.match(record),
+          );
+          if (waiterIndex !== -1) {
+            const [waiter] = responseWaiters.current.splice(waiterIndex, 1);
+            window.clearTimeout(waiter.timer);
+            waiter.resolve(record);
+          }
           if (!record.success) {
             const code = record.error?.code ?? "error";
             if (record.command === "abort" && code === "no_active_run") {
@@ -529,15 +583,6 @@ export function SessionPane({
                 tone: "error",
                 text: record.error?.message ?? code,
               });
-            }
-            if (record.command === "set_model") {
-              // The switch was refused, so nothing is persisted. One pending
-              // value means it was this request; more than one is left for the
-              // other request's own response.
-              const pending = pendingModelSwitches.current;
-              if (pending.size === 1) {
-                pending.clear();
-              }
             }
             if (record.command === "prompt" || record.command === "steer") {
               dispatchTranscript({ type: "settled" });
@@ -570,75 +615,39 @@ export function SessionPane({
           if (record.command === "set_model") {
             // The sidecar already switched; refresh everything derived from the
             // model so the chip, context meter, and cost basis stay correct.
+            // Persistence is handled by the caller that awaited this response.
             void ipc.refreshState().catch(() => undefined);
             void ipc.requestCatalog().catch(() => undefined);
             void ipc.requestStats().catch(() => undefined);
-            // Only a confirmed switch is persisted, so a rejected one leaves
-            // config.toml alone.
-            const data = record.data as unknown as
-              | { model?: { model?: string } }
-              | undefined;
-            const applied = data?.model?.model;
-            const pending = pendingModelSwitches.current;
-            const entry: [string, ModelPersist] | undefined =
-              applied && pending.has(applied)
-                ? [applied, pending.get(applied) as ModelPersist]
-                : pending.size === 1
-                  ? [...pending.entries()][0]
-                  : undefined;
-            if (entry) {
-              const [modelId, target] = entry;
-              pending.delete(modelId);
-              if (target.kind === "workspace") {
-                // The choice belongs to this workspace, so config.toml is left
-                // alone and other tabs keep their own selection.
-                const next = { provider: target.provider, model: modelId };
-                saveModelOverride(target.workspace, next);
-                setOverride(next);
-                setSettingsNotice({
-                  tone: "ok",
-                  text: `This workspace now uses ${target.provider}/${modelId}.`,
-                });
-              } else {
-                pendingModelPersists.current.add(modelId);
-                void ipc.setConfigValue("model", modelId).catch((error: unknown) => {
-                  pendingModelPersists.current.delete(modelId);
-                  setSettingsNotice({
-                    tone: "error",
-                    text: `Switched to ${modelId} for this session, but saving it to config.toml failed: ${String(error)}`,
-                  });
-                });
-              }
-            }
             return;
           }
           if (record.command === "set_config") {
             const data = record.data as unknown as
               | { key?: string; value?: string; restart_required?: boolean }
               | undefined;
-            // A model change was already applied live, so this write only
-            // persists it. Restarting here would throw the session away.
-            if (
-              data?.key === "model" &&
-              typeof data.value === "string" &&
-              pendingModelPersists.current.delete(data.value)
-            ) {
+            // A model write only persists a switch already applied by
+            // `set_model`; restarting for it would throw the session away.
+            if (data?.key === "model") {
               setSettingsNotice({
                 tone: "ok",
-                text: `Model set to ${data.value}.`,
+                text: typeof data.value === "string" ? `Model set to ${data.value}.` : "Model saved.",
               });
               void ipc.requestConfig().catch(() => undefined);
               void ipc.refreshState().catch(() => undefined);
               void refreshLocalSettings();
               return;
             }
+            const restartWillBeHandled =
+              orchestratingSelection.current &&
+              (data?.key === "provider" || data?.key === "model");
             setSettingsNotice({
               tone: "ok",
-              text: data?.restart_required
-                ? `Saved ${data?.key ?? "configuration"}. Restarting to apply…`
-                : `Saved ${data?.key ?? "configuration"}.`,
+              text:
+                data?.restart_required && !restartWillBeHandled
+                  ? `Saved ${data?.key ?? "configuration"}. Restarting to apply…`
+                  : `Saved ${data?.key ?? "configuration"}.`,
             });
-            if (data?.restart_required) {
+            if (data?.restart_required && !restartWillBeHandled) {
               setRestartRequired(true);
               scheduleRestart();
             }
@@ -760,7 +769,7 @@ export function SessionPane({
           if (record.command === "get_themes") {
             const data = record.data as unknown as { themes?: ThemePalette[] } | undefined;
             if (data?.themes?.length) {
-              setThemes(data.themes);
+              setThemes((current) => mergeThemePalettes(current, data.themes ?? []));
             }
             return;
           }
@@ -803,6 +812,11 @@ export function SessionPane({
           void refreshSessions();
           refreshProject();
           setGitEpoch((value) => value + 1);
+          window.dispatchEvent(
+            new CustomEvent("codie-files-changed", {
+              detail: { workspace: sessionRef.current?.cwd ?? workspaceRef.current },
+            }),
+          );
           return;
         }
 
@@ -877,6 +891,7 @@ export function SessionPane({
         if (stopping.current) {
           return;
         }
+        failResponseWaiters("The codie process exited.");
         setConnected(false);
         setProject(null);
         setQueued([]);
@@ -897,7 +912,14 @@ export function SessionPane({
         setBanner({ tone: "error", text: message });
       },
     }),
-    [dropQueued, refreshLocalSettings, refreshProject, refreshSessions, scheduleRestart],
+    [
+      dropQueued,
+      failResponseWaiters,
+      refreshLocalSettings,
+      refreshProject,
+      refreshSessions,
+      scheduleRestart,
+    ],
   );
 
   const connectTo = useCallback(
@@ -915,6 +937,30 @@ export function SessionPane({
       const activeOverride =
         nextOverride !== undefined ? nextOverride : loadModelOverride(trimmed);
       cancelScheduledRestart();
+      const generation = connectionGeneration.current + 1;
+      connectionGeneration.current = generation;
+      const connectionHandlers: SessionHandlers = {
+        onRecord: (record) => {
+          if (connectionGeneration.current === generation) {
+            handlers.onRecord(record);
+          }
+        },
+        onStderr: (line) => {
+          if (connectionGeneration.current === generation) {
+            handlers.onStderr(line);
+          }
+        },
+        onClosed: () => {
+          if (connectionGeneration.current === generation) {
+            handlers.onClosed();
+          }
+        },
+        onError: (message) => {
+          if (connectionGeneration.current === generation) {
+            handlers.onError(message);
+          }
+        },
+      };
       autoConnectPaused.current = false;
       setConnecting(true);
       setBanner(null);
@@ -930,9 +976,6 @@ export function SessionPane({
       setSettingsNotice(null);
       setLastLatencyMs(null);
       requestStart.current = null;
-      // A pending model switch belongs to the sidecar that just went away.
-      pendingModelSwitches.current.clear();
-      pendingModelPersists.current.clear();
       dispatchTranscript({ type: "reset" });
       stopping.current = false;
       try {
@@ -947,7 +990,7 @@ export function SessionPane({
             resume,
             subagentMode,
             subagentLimit,
-            handlers,
+            connectionHandlers,
             overrideProvider,
             overrideModel,
           );
@@ -960,7 +1003,7 @@ export function SessionPane({
               null,
               subagentMode,
               subagentLimit,
-              handlers,
+              connectionHandlers,
               overrideProvider,
               overrideModel,
             );
@@ -1068,6 +1111,8 @@ export function SessionPane({
   const disconnect = useCallback(async () => {
     autoConnectPaused.current = true;
     stopping.current = true;
+    connectionGeneration.current += 1;
+    failResponseWaiters("Session disconnected.");
     try {
       await ipc.stopSession();
     } catch (error) {
@@ -1087,10 +1132,8 @@ export function SessionPane({
     setSubagentStatus(null);
     setRestartRequired(false);
     setSettingsNotice(null);
-    pendingModelSwitches.current.clear();
-    pendingModelPersists.current.clear();
     dispatchTranscript({ type: "reset" });
-  }, []);
+  }, [failResponseWaiters]);
 
   const send = useCallback(
     async (text: string, attachments: AttachmentInput[] = []): Promise<boolean> => {
@@ -1209,39 +1252,175 @@ export function SessionPane({
 
 
 
+  /** Writes one config value and waits for the sidecar to confirm the write. */
+  const writeConfigVerified = useCallback(
+    async (key: string, value: string): Promise<void> => {
+      const record = await awaitResponse(
+        `set_config ${key}`,
+        (candidate) => {
+          if (candidate.command !== "set_config") {
+            return false;
+          }
+          if (!candidate.success) {
+            return true;
+          }
+          const data = candidate.data as
+            | { key?: string; value?: string }
+            | null
+            | undefined;
+          return data?.key === key && data?.value === value;
+        },
+        () => ipc.setConfigValue(key, value),
+      );
+      if (!record.success) {
+        throw new Error(
+          record.error?.message ?? record.error?.code ?? `could not save ${key}`,
+        );
+      }
+    },
+    [awaitResponse, ipc],
+  );
+
   const applyConfig = useCallback(
-    async (key: string, value: string) => {
+    async (key: string, value: string): Promise<boolean> => {
       if (!connected) {
         setSettingsNotice({ tone: "error", text: "Connect before editing configuration." });
-        return;
+        return false;
       }
       if (runningRef.current || permissionsRef.current.length > 0) {
         setSettingsNotice({
           tone: "error",
           text: "Finish the active run or pending approval before changing settings.",
         });
-        return;
+        return false;
       }
       setSettingsNotice(null);
       try {
-        await ipc.setConfigValue(key, value);
+        await writeConfigVerified(key, value);
+        return true;
       } catch (error) {
         setSettingsNotice({ tone: "error", text: String(error) });
+        return false;
       }
     },
-    [connected],
+    [connected, writeConfigVerified],
+  );
+
+  /** Asks the running sidecar for its actual state and waits for the reply. */
+  const readRunningState = useCallback(async (): Promise<SessionState> => {
+    const record = await awaitResponse(
+      "get_state",
+      (candidate) => candidate.command === "get_state",
+      () => ipc.refreshState(),
+    );
+    if (!record.success) {
+      throw new Error(record.error?.message ?? record.error?.code ?? "could not read state");
+    }
+    return record.data as unknown as SessionState;
+  }, [awaitResponse, ipc]);
+
+  /** Switches the running model and returns what the sidecar actually applied. */
+  const switchModelVerified = useCallback(
+    async (
+      provider: string,
+      model: string,
+    ): Promise<{ provider: string; model: string }> => {
+      const record = await awaitResponse(
+        "set_model",
+        (candidate) => {
+          if (candidate.command !== "set_model") {
+            return false;
+          }
+          if (!candidate.success) {
+            return true;
+          }
+          const data = candidate.data as { model?: { model?: string } } | null | undefined;
+          return data?.model?.model === model;
+        },
+        () => ipc.setModel(model, provider),
+      );
+      if (!record.success) {
+        throw new Error(record.error?.message ?? record.error?.code ?? "model switch failed");
+      }
+      const applied = (record.data as
+        | { model?: { provider?: string; model?: string } }
+        | null
+        | undefined)?.model;
+      if (!applied?.provider || !applied.model) {
+        throw new Error("the sidecar did not report the switched model");
+      }
+      if (applied.provider !== provider || applied.model !== model) {
+        throw new Error(
+          `The sidecar switched to ${applied.provider}/${applied.model} instead of ${provider}/${model}.`,
+        );
+      }
+      return { provider: applied.provider, model: applied.model };
+    },
+    [awaitResponse, ipc],
+  );
+
+  /**
+   * Restarts this tab's sidecar, then confirms the running provider/model
+   * matches `expected` when the restart was meant to apply a selection.
+   */
+  const restartSession = useCallback(
+    async (expected?: ModelOverride, note?: string): Promise<boolean> => {
+      const current = sessionRef.current;
+      if (!current) {
+        return false;
+      }
+      cancelScheduledRestart();
+      if (runningRef.current || permissionsRef.current.length > 0) {
+        setSettingsNotice({
+          tone: "error",
+          text: "Finish the active run or pending approval before restarting.",
+        });
+        return false;
+      }
+      await disconnect();
+      await connectTo(current.cwd, resumeIdFor(current, transcriptDepthRef.current));
+      setRestartRequired(false);
+      if (!expected) {
+        setSettingsNotice({ tone: "ok", text: "Session restarted with the new configuration." });
+        return true;
+      }
+      try {
+        const next = await readRunningState();
+        if (!selectionMatchesRunning(expected, next.model)) {
+          setSettingsNotice({
+            tone: "error",
+            text: `Requested ${expected.provider}/${expected.model}, but the session is running ${next.model.provider}/${next.model.model}.`,
+          });
+          return false;
+        }
+        setSettingsNotice({
+          tone: "ok",
+          text: `${note ? `${note} ` : ""}Running ${next.model.provider}/${next.model.model}.`,
+        });
+        void ipc.requestCatalog().catch(() => undefined);
+        return true;
+      } catch (error) {
+        setSettingsNotice({
+          tone: "error",
+          text: `Session restarted, but the running model could not be verified: ${String(error)}`,
+        });
+        return false;
+      }
+    },
+    [cancelScheduledRestart, connectTo, disconnect, ipc, readRunningState],
   );
 
   /**
    * Applies a provider/model selection from Settings.
    *
    * `default` keeps today's behavior: `config.toml` is the source of truth, and
-   * a provider change restarts through the existing path. `workspace` records
-   * the choice for this workspace only, so other tabs and the CLI are untouched;
-   * a provider change then restarts just this tab with the override as flags.
+   * a provider change restarts and verifies the running sidecar. `workspace`
+   * records the choice for this workspace only, so other tabs and the CLI are
+   * untouched; a provider change then restarts just this tab with the override
+   * as flags.
    */
   const saveModelSelection = useCallback(
-    async (selection: ModelSelection) => {
+    async (selection: ModelSelection): Promise<boolean> => {
       const model = selection.model.trim();
       const runningProvider = state?.model.provider ?? config?.provider ?? null;
       const runningModel = state?.model.model ?? config?.model ?? null;
@@ -1262,7 +1441,7 @@ export function SessionPane({
               ? "Connect before changing the model."
               : "Finish the active run or pending approval before changing the model.",
         });
-        return;
+        return false;
       }
       const workspacePath = sessionRef.current?.cwd ?? workspaceRef.current;
       const hadOverride = overrideRef.current !== null;
@@ -1274,9 +1453,21 @@ export function SessionPane({
           setOverride(null);
         }
         if (plan.kind === "restart") {
-          await applyConfig("provider", selection.provider);
-          await applyConfig("model", plan.model);
-          return;
+          setSettingsNotice({
+            tone: "ok",
+            text: `Saving ${selection.provider}/${plan.model}…`,
+          });
+          orchestratingSelection.current = true;
+          try {
+            await writeConfigVerified("provider", selection.provider);
+            await writeConfigVerified("model", plan.model);
+          } catch (error) {
+            orchestratingSelection.current = false;
+            setSettingsNotice({ tone: "error", text: String(error) });
+            return false;
+          }
+          orchestratingSelection.current = false;
+          return restartSession({ provider: selection.provider, model: plan.model });
         }
         if (plan.kind === "none") {
           if (hadOverride) {
@@ -1293,22 +1484,26 @@ export function SessionPane({
               text: "This workspace now follows config.toml.",
             });
           }
-          return;
+          return true;
         }
         setSettingsNotice(null);
-        pendingModelSwitches.current.set(plan.model, { kind: "config" });
         try {
-          await ipc.setModel(plan.model, plan.provider);
+          const applied = await switchModelVerified(plan.provider, plan.model);
+          await writeConfigVerified("model", applied.model);
+          setSettingsNotice({
+            tone: "ok",
+            text: `Running ${applied.provider}/${applied.model}.`,
+          });
+          return true;
         } catch (error) {
-          pendingModelSwitches.current.delete(plan.model);
           setSettingsNotice({ tone: "error", text: String(error) });
+          return false;
         }
-        return;
       }
 
       if (!workspacePath) {
         setSettingsNotice({ tone: "error", text: "Connect a workspace before scoping a model." });
-        return;
+        return false;
       }
       if (plan.kind === "restart") {
         // A provider change needs a new process. Restarting only this tab keeps
@@ -1322,11 +1517,28 @@ export function SessionPane({
         await disconnect();
         await connectTo(workspacePath, resume, next);
         setRestartRequired(false);
-        setSettingsNotice({
-          tone: "ok",
-          text: `This workspace now uses ${next.provider}/${next.model}.`,
-        });
-        return;
+        try {
+          const nextState = await readRunningState();
+          if (!selectionMatchesRunning(next, nextState.model)) {
+            setSettingsNotice({
+              tone: "error",
+              text: `This workspace requested ${next.provider}/${next.model}, but the session is running ${nextState.model.provider}/${nextState.model.model}.`,
+            });
+            return false;
+          }
+          setSettingsNotice({
+            tone: "ok",
+            text: `This workspace now uses ${nextState.model.provider}/${nextState.model.model}.`,
+          });
+          void ipc.requestCatalog().catch(() => undefined);
+          return true;
+        } catch (error) {
+          setSettingsNotice({
+            tone: "error",
+            text: `This workspace restarted, but the running model could not be verified: ${String(error)}`,
+          });
+          return false;
+        }
       }
       if (plan.kind === "none") {
         // Nothing to switch, but the scope choice still has to be recorded.
@@ -1337,23 +1549,25 @@ export function SessionPane({
           tone: "ok",
           text: `This workspace now uses ${next.provider}/${next.model}.`,
         });
-        return;
+        return true;
       }
       setSettingsNotice(null);
-      pendingModelSwitches.current.set(plan.model, {
-        kind: "workspace",
-        workspace: workspacePath,
-        provider: selection.provider,
-      });
       try {
-        await ipc.setModel(plan.model, plan.provider);
+        const applied = await switchModelVerified(selection.provider, plan.model);
+        const next: ModelOverride = { provider: applied.provider, model: applied.model };
+        saveModelOverride(workspacePath, next);
+        setOverride(next);
+        setSettingsNotice({
+          tone: "ok",
+          text: `This workspace now uses ${next.provider}/${next.model}.`,
+        });
+        return true;
       } catch (error) {
-        pendingModelSwitches.current.delete(plan.model);
         setSettingsNotice({ tone: "error", text: String(error) });
+        return false;
       }
     },
     [
-      applyConfig,
       cancelScheduledRestart,
       config?.model,
       config?.provider,
@@ -1361,7 +1575,11 @@ export function SessionPane({
       connected,
       disconnect,
       ipc,
+      readRunningState,
+      restartSession,
       state?.model,
+      switchModelVerified,
+      writeConfigVerified,
     ],
   );
 
@@ -1399,25 +1617,6 @@ export function SessionPane({
     },
     [],
   );
-
-  const restartSession = useCallback(async () => {
-    const current = sessionRef.current;
-    if (!current) {
-      return;
-    }
-    cancelScheduledRestart();
-    if (runningRef.current || permissionsRef.current.length > 0) {
-      setSettingsNotice({
-        tone: "error",
-        text: "Finish the active run or pending approval before restarting.",
-      });
-      return;
-    }
-    await disconnect();
-    await connectTo(current.cwd, resumeIdFor(current, transcriptDepthRef.current));
-    setRestartRequired(false);
-    setSettingsNotice({ tone: "ok", text: "Session restarted with the new configuration." });
-  }, [cancelScheduledRestart, connectTo, disconnect]);
 
   restartAction.current = () => {
     void restartSession();
@@ -1947,11 +2146,20 @@ export function SessionPane({
     }, PRINT_DOCUMENT_TIMEOUT_MS);
   }, [transcript.entries]);
 
-  const openSettings = useCallback(() => {
-    setSettingsOpen(true);
-    setSettingsNotice(null);
-    loadSettingsData();
-  }, [loadSettingsData]);
+  const showSettings = useCallback(
+    (pane?: SettingsPaneId) => {
+      if (pane) {
+        setSettingsPaneRequest((current) => ({ pane, nonce: (current?.nonce ?? 0) + 1 }));
+      }
+      setSettingsOpen(true);
+      setSettingsNotice(null);
+      loadSettingsData();
+    },
+    [loadSettingsData],
+  );
+
+  const openSettings = useCallback(() => showSettings(), [showSettings]);
+  const openModelSettings = useCallback(() => showSettings("models"), [showSettings]);
 
   const cycleTheme = useCallback(() => {
     const names = ["system", ...themes.map((theme) => theme.name)];
@@ -2527,6 +2735,7 @@ export function SessionPane({
         onTogglePane={togglePane}
         onResetPanes={resetPanes}
         onOpenSettings={openSettings}
+        onOpenModelSettings={openModelSettings}
         onToggleDetails={() => setDetailsOpen((value) => !value)}
         onOpenPalette={() => setPaletteOpen(true)}
         canExport={canExport}
@@ -2838,9 +3047,10 @@ export function SessionPane({
         subagentsEnabled={subagentEnabled}
         subagentParallel={subagentParallel}
         onThemeChange={setThemeName}
-        onApply={(key, value) => void applyConfig(key, value)}
+        onApply={(key, value) => applyConfig(key, value)}
         modelScope={modelScope}
-        onSaveModel={(selection) => void saveModelSelection(selection)}
+        paneRequest={settingsPaneRequest}
+        onSaveModel={(selection) => saveModelSelection(selection)}
         onSaveKey={(provider, key, verify) => void saveKey(provider, key, verify)}
         onLogout={(provider) => void logout(provider)}
         onRefresh={loadSettingsData}
@@ -2867,9 +3077,9 @@ export function SessionPane({
         onConnect={() => void connect()}
         onSaveKey={(provider, key, verify) => void saveKey(provider, key, verify)}
         onLogout={(provider) => void logout(provider)}
-        onApply={(key, value) => void applyConfig(key, value)}
+        onApply={(key, value) => applyConfig(key, value)}
         modelScope={modelScope}
-        onSaveModel={(selection) => void saveModelSelection(selection)}
+        onSaveModel={(selection) => saveModelSelection(selection)}
         onRefresh={loadSettingsData}
         onOpenConfig={openConfig}
         onFinish={finishOnboarding}

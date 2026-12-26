@@ -601,6 +601,68 @@ export async function pickAttachments(): Promise<string[]> {
   return invoke<string[]>("pick_attachments");
 }
 
+export interface VoiceStatus {
+  available: boolean;
+  configured: boolean;
+  model: string;
+  maxSeconds: number;
+  input: string | null;
+}
+
+/** Reports whether voice prompts can run and which microphone will be used. */
+export async function voiceStatus(): Promise<VoiceStatus> {
+  return invoke<VoiceStatus>("voice_status");
+}
+
+/** Starts native microphone capture. */
+export async function voiceStart(language: string | null = null): Promise<void> {
+  await invoke("voice_start", { language });
+}
+
+export interface VoiceTranscript {
+  text: string;
+  elapsedMs: number;
+  costUsd: number | null;
+}
+
+/** Stops recording, transcribes it, and returns the text. */
+export async function voiceStop(): Promise<VoiceTranscript> {
+  return invoke<VoiceTranscript>("voice_stop");
+}
+
+/** Stops recording and discards the audio. */
+export async function voiceCancel(): Promise<void> {
+  await invoke("voice_cancel");
+}
+
+/** Current input level (0..1) for the recording indicator. */
+export async function voiceLevel(): Promise<number> {
+  return invoke<number>("voice_level");
+}
+
+/** Event the recorder pushes ~40×/s while recording with the current level. */
+export const VOICE_LEVEL_EVENT = "voice://level";
+
+/** Reads text aloud with the system speech synthesiser. */
+export async function speakText(text: string): Promise<void> {
+  await invoke("speak_text", { text });
+}
+
+/** Stops any message currently being read. */
+export async function stopSpeaking(): Promise<void> {
+  await invoke("stop_speaking");
+}
+
+/** Whether the speech synthesiser is still talking. */
+export async function speechActive(): Promise<boolean> {
+  return invoke<boolean>("speech_active");
+}
+
+/** Opens macOS's Microphone privacy pane. */
+export async function openMicrophoneSettings(): Promise<void> {
+  await invoke("open_microphone_settings");
+}
+
 /** Closes the window after the user confirmed nothing is lost. */
 export async function closeWindow(): Promise<void> {
   await invoke("close_window");
@@ -617,6 +679,8 @@ export interface SessionSummary {
   cwd: string;
   path: string;
   createdAt: string;
+  /** Last activity time in milliseconds since the epoch; 0 when unavailable. */
+  updatedAt: number;
   messages: number;
   parentSession: string | null;
   firstUser: string | null;

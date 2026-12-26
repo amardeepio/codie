@@ -1,9 +1,14 @@
+import { BUILTIN_THEME_PALETTES } from "./builtinThemes.generated";
+
 export interface ThemePalette {
   name: string;
   colors: Record<string, string>;
 }
 
 export const THEME_STORAGE_KEY = "codie.theme";
+
+// Re-exported so callers can seed state before the sidecar sends its palettes.
+export { BUILTIN_THEME_PALETTES };
 
 /// Maps codie's semantic theme tokens onto the app's CSS variables.
 const VARIABLE_MAP: Record<string, string[]> = {
@@ -42,11 +47,57 @@ export function resolveThemeName(name: string, systemDark: boolean): string {
   return systemDark ? "dark" : "light";
 }
 
-export function applyTheme(name: string, themes: ThemePalette[], systemDark: boolean) {
+export function storedThemeName(): string {
+  try {
+    return localStorage.getItem(THEME_STORAGE_KEY) ?? "system";
+  } catch {
+    return "system";
+  }
+}
+
+export function systemPrefersDark(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-color-scheme: dark)").matches
+  );
+}
+
+/// Merges palettes from the sidecar over the local ones, replacing built-ins
+/// by name while keeping any local palette the sidecar did not send.
+export function mergeThemePalettes(
+  current: readonly ThemePalette[],
+  incoming: readonly ThemePalette[],
+): ThemePalette[] {
+  const merged = new Map(current.map((theme) => [theme.name, theme]));
+  for (const theme of incoming) {
+    merged.set(theme.name, theme);
+  }
+  return [...merged.values()];
+}
+
+export function resolveThemePalette(
+  name: string,
+  themes: readonly ThemePalette[],
+  systemDark: boolean,
+): { resolved: string; theme: ThemePalette | undefined } {
   const resolved = resolveThemeName(name, systemDark);
-  const theme =
-    themes.find((candidate) => candidate.name === resolved) ??
-    themes.find((candidate) => candidate.name === "dark");
+  return {
+    resolved,
+    theme:
+      themes.find((candidate) => candidate.name === resolved) ??
+      themes.find((candidate) => candidate.name === "dark"),
+  };
+}
+
+/// Applies the saved theme before React mounts so the window does not paint
+/// the dark CSS fallback while the sidecar is still starting.
+export function applyStoredTheme(): void {
+  applyTheme(storedThemeName(), BUILTIN_THEME_PALETTES, systemPrefersDark());
+}
+
+export function applyTheme(name: string, themes: readonly ThemePalette[], systemDark: boolean) {
+  const { resolved, theme } = resolveThemePalette(name, themes, systemDark);
   const root = document.documentElement;
 
   if (!theme) {

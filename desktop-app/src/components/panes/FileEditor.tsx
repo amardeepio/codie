@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   autocompletion,
   closeBrackets,
@@ -41,6 +41,7 @@ import { linter } from "@codemirror/lint";
 import {
   gotoLine,
   highlightSelectionMatches,
+  openSearchPanel,
   search,
   searchKeymap,
 } from "@codemirror/search";
@@ -75,6 +76,16 @@ import { tags } from "@lezer/highlight";
 import type { EditorSelection } from "../../lib/editorPrompts";
 import type { IndentInfo } from "../../lib/editorText";
 import type { LineChange, LineChangeMarker } from "../../lib/lineDiff";
+import { copyText, readClipboardText } from "../../lib/clipboard";
+import {
+  prepareEditorContextMenu,
+  selectedText,
+  type EditorMenuAnchor,
+} from "../../lib/editorContext";
+import {
+  EditorContextMenu,
+  type EditorContextMenuState,
+} from "../EditorContextMenu";
 
 const codeHighlight = HighlightStyle.define([
   { tag: tags.keyword, color: "#c792ea" },
@@ -567,6 +578,7 @@ export function FileEditor({
 }: FileEditorProps) {
   const container = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
+  const [menuAnchor, setMenuAnchor] = useState<EditorMenuAnchor | null>(null);
   const onChangeRef = useRef(onChange);
   const onSaveRef = useRef(onSave);
   const onCursorRef = useRef(onCursor);
@@ -617,6 +629,57 @@ export function FileEditor({
       endLine: instance.state.doc.lineAt(main.to).number,
       text,
     });
+  }, []);
+
+  const copySelection = useCallback(async () => {
+    const instance = view.current;
+    if (!instance) {
+      return;
+    }
+    const text = selectedText(instance);
+    if (!text) {
+      return;
+    }
+    await copyText(text);
+    instance.focus();
+  }, []);
+
+  const cutSelection = useCallback(async () => {
+    const instance = view.current;
+    if (!instance) {
+      return;
+    }
+    const text = selectedText(instance);
+    if (!text) {
+      return;
+    }
+    await copyText(text);
+    instance.dispatch(instance.state.replaceSelection(""));
+    instance.focus();
+  }, []);
+
+  const pasteSelection = useCallback(async () => {
+    const instance = view.current;
+    if (!instance) {
+      return;
+    }
+    const text = await readClipboardText();
+    if (!text) {
+      return;
+    }
+    instance.dispatch(instance.state.replaceSelection(text));
+    instance.focus();
+  }, []);
+
+  const selectAll = useCallback(() => {
+    const instance = view.current;
+    if (!instance) {
+      return;
+    }
+    instance.dispatch({
+      selection: { anchor: 0, head: instance.state.doc.length },
+    });
+    instance.focus();
   }, []);
 
   const buildExtensions = useCallback(
@@ -712,6 +775,12 @@ export function FileEditor({
           onCursorRef.current?.(line.number, head - line.from + 1);
           reportSelection(update.view);
         }
+      }),
+      EditorView.domEventHandlers({
+        contextmenu(event, target) {
+          setMenuAnchor(prepareEditorContextMenu(target, event));
+          return true;
+        },
       }),
     ],
     [indentCompartment, reportHistory, reportSelection, wrapCompartment],
@@ -865,5 +934,116 @@ export function FileEditor({
     scrolls.current.delete(discard.path);
   }, [discard]);
 
-  return <div className="file-editor" ref={container} />;
+  const closeMenu = useCallback(() => setMenuAnchor(null), []);
+  const menu: EditorContextMenuState | null = menuAnchor
+    ? {
+        x: menuAnchor.x,
+        y: menuAnchor.y,
+        items: [
+          {
+            id: "cut",
+            label: "Cut",
+            icon: "cut",
+            shortcut: "⌘X",
+            disabled: !menuAnchor.hasSelection || menuAnchor.readOnly,
+            run: cutSelection,
+          },
+          {
+            id: "copy",
+            label: "Copy",
+            icon: "copy",
+            shortcut: "⌘C",
+            disabled: !menuAnchor.hasSelection,
+            run: copySelection,
+          },
+          {
+            id: "paste",
+            label: "Paste",
+            icon: "paste",
+            shortcut: "⌘V",
+            disabled: menuAnchor.readOnly,
+            run: pasteSelection,
+          },
+          {
+            id: "select-all",
+            label: "Select All",
+            icon: "select-all",
+            shortcut: "⌘A",
+            run: selectAll,
+          },
+          {
+            id: "undo",
+            label: "Undo",
+            icon: "undo",
+            shortcut: "⌘Z",
+            separatorBefore: true,
+            disabled: !menuAnchor.canUndo || menuAnchor.readOnly,
+            run: () => {
+              const instance = view.current;
+              if (instance) {
+                instance.focus();
+                undo(instance);
+              }
+            },
+          },
+          {
+            id: "redo",
+            label: "Redo",
+            icon: "redo",
+            shortcut: "⇧⌘Z",
+            disabled: !menuAnchor.canRedo || menuAnchor.readOnly,
+            run: () => {
+              const instance = view.current;
+              if (instance) {
+                instance.focus();
+                redo(instance);
+              }
+            },
+          },
+          {
+            id: "find",
+            label: "Find",
+            icon: "search",
+            shortcut: "⌘F",
+            separatorBefore: true,
+            run: () => {
+              const instance = view.current;
+              if (instance) {
+                instance.focus();
+                openSearchPanel(instance);
+              }
+            },
+          },
+          {
+            id: "goto-line",
+            label: "Go to Line…",
+            icon: "terminal",
+            shortcut: "⌘L",
+            run: () => {
+              const instance = view.current;
+              if (instance) {
+                instance.focus();
+                gotoLine(instance);
+              }
+            },
+          },
+          {
+            id: "ask",
+            label: "Ask Codie",
+            icon: "spark",
+            shortcut: "⌘↵",
+            separatorBefore: true,
+            disabled: !onAsk,
+            run: () => onAskRef.current?.(),
+          },
+        ],
+      }
+    : null;
+
+  return (
+    <>
+      <div className="file-editor" ref={container} />
+      <EditorContextMenu menu={menu} onClose={closeMenu} />
+    </>
+  );
 }

@@ -424,10 +424,13 @@ pub(crate) async fn run(args: RunArgs, deferred_flags: BTreeMap<String, String>)
     };
     let switchable = Arc::new(SwitchableClient::new(initial_client));
 
+    // An explicit config value is honored verbatim: the provider client falls
+    // back to the provider's default compatibility for unknown ids. Filtering
+    // it here would silently replace a model the user saved in Settings.
     let configured_model = config
         .default_model
         .clone()
-        .filter(|id| provider_models.iter().any(|model| &model.id == id));
+        .filter(|id| !id.trim().is_empty());
     let saved_model = if config.model_configured {
         None
     } else {

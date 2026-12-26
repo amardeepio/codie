@@ -1,14 +1,60 @@
-# Codie Desktop
+<p align="center">
+  <img src="../assets/codie.svg" alt="Codie logo" width="112" height="112">
+</p>
 
-Native desktop client for codie, built with Tauri 2. The app is a thin Rust bridge over
-`codie --mode rpc` plus a React/TypeScript UI. It is not a terminal emulator.
+<h1 align="center">Codie Desktop</h1>
 
-Status: **preview** — the desktop has a full chat loop with tool cards, diffs, approvals, and a
-markdown transcript; attachments, `@` file mentions, `/` commands, and inline charts/screenshots
-work; sessions can be searched, resumed, renamed, and exported; settings are editable; the workspace
-has optional Changes, Files, Terminal, and Inspector panes with a persisted layout; the sidebar is
-resizable; and the composer has an explicit Plan/Build switch. A first-run wizard detects the CLI,
-picks a workspace, and configures a provider, API key, model, and thinking level.
+<p align="center">
+  <strong>A native desktop client for Codie — Rust bridge, Tauri 2 shell, React UI.</strong>
+</p>
+
+<p align="center">
+  <a href="https://www.rust-lang.org/"><img alt="Rust 1.91" src="https://img.shields.io/badge/Rust-1.91-000000?style=for-the-badge&logo=rust&logoColor=white"></a>
+  <a href="https://tauri.app/"><img alt="Tauri 2.12" src="https://img.shields.io/badge/Tauri-2.12-24C8DB?style=for-the-badge&logo=tauri&logoColor=white"></a>
+  <a href="https://react.dev/"><img alt="React 19" src="https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react&logoColor=black"></a>
+  <a href="https://www.typescriptlang.org/"><img alt="TypeScript 5.9" src="https://img.shields.io/badge/TypeScript-5.9-3178C6?style=for-the-badge&logo=typescript&logoColor=white"></a>
+  <a href="https://vite.dev/"><img alt="Vite 7" src="https://img.shields.io/badge/Vite-7-646CFF?style=for-the-badge&logo=vite&logoColor=white"></a>
+</p>
+
+<p align="center">
+  <a href="https://nodejs.org/"><img alt="Node 22" src="https://img.shields.io/badge/Node-22-5FA04E?style=for-the-badge&logo=nodedotjs&logoColor=white"></a>
+  <a href="https://pnpm.io/"><img alt="pnpm 10" src="https://img.shields.io/badge/pnpm-10-F69220?style=for-the-badge&logo=pnpm&logoColor=white"></a>
+  <img alt="Platform: macOS 13+" src="https://img.shields.io/badge/platform-macOS%2013%2B-111827?style=for-the-badge&logo=apple&logoColor=white">
+  <img alt="Version: 0.1.0 preview" src="https://img.shields.io/badge/version-0.1.0%20preview-F59E0B?style=for-the-badge">
+  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-6E4AFF?style=for-the-badge">
+</p>
+
+Codie Desktop is a native desktop client for [Codie](../README.md). It pairs a thin Rust bridge over
+`codie --mode rpc` with a React/TypeScript UI rendered in a Tauri 2 webview. It is not a terminal
+emulator.
+
+> **Preview status** — the app covers a full chat loop with tool cards, diffs, approvals, and a
+> markdown transcript; attachments, `@` file mentions, `/` commands, and inline charts/screenshots;
+> searchable, resumable, renameable, and exportable sessions; editable settings; optional Changes,
+> Files, Terminal, and Inspector panes with persisted layouts; a resizable sidebar; Plan/Build
+> switches; and a first-run wizard that detects the CLI, picks a workspace, and configures a
+> provider, API key, model, and thinking level.
+
+## Highlights
+
+- **Chat and tooling** — streaming markdown transcripts, tool cards with diffs and ANSI output,
+  approval prompts, Plan/Build modes, and subagent delegation cards.
+- **Workspace shell** — tabbed editor with markdown/image previews, Changes review with line
+  comments, lazy Files tree, native PTY Terminal, and session Inspector.
+- **Native integrations** — voice prompts with local capture and OpenRouter transcription, read-aloud
+  output via macOS `say`, provider/model settings, and multiple independent windows.
+- **Bring your own sidecar** — point the app at any `codie` binary with `CODIE_DESKTOP_BIN`, or use
+  the bundled `scripts/fake-sidecar.py` for offline UI development.
+
+## Screenshots
+
+<p align="center">
+  <img src="../assets/desktop.png" alt="Codie Desktop showing the session sidebar, chat home, files pane, and inspector" width="1000">
+</p>
+
+<p align="center">
+  <img src="../assets/desktop-settings.png" alt="Codie Desktop Settings dialog on the Models &amp; Provider pane" width="1000">
+</p>
 
 ## Requirements
 
@@ -148,6 +194,40 @@ When the agent writes an image, the transcript renders it inline:
 The fake sidecar writes `.codie/fake/chart.svg` and `.codie/fake/chart.png` and embeds both in the
 final message, so the renderer and lightbox can be checked without a provider.
 
+## Voice prompts
+
+The composer's **microphone button** (`⌘⇧D`) records the microphone and inserts the transcript into
+the draft; it never sends the prompt by itself. Click it again to stop, press Esc to discard, or let it
+stop at 60 seconds. While recording it expands into a live waveform pill driven by the input level,
+with a duration readout and a glow along the composer.
+
+- Capture is native (`cpal`) in the Rust bridge, so the webview never asks for microphone access.
+  macOS asks for **Microphone** permission once; if it was denied, the composer says so and points at
+  System Settings → Privacy & Security → Microphone.
+- Transcription uses OpenRouter's `/api/v1/audio/transcriptions` with
+  `microsoft/mai-transcribe-2.5`. The key comes from codie's auth store, so
+  `codie auth login openrouter` configures it; `OPENROUTER_API_KEY` or `CODIE_DESKTOP_STT_KEY` also
+  work. Audio is resampled to 16 kHz mono WAV, silence is trimmed, and the clip is uploaded to Azure.
+  Nothing is written to disk.
+- The transcript is appended to the current draft with a single space and the editor takes focus. A
+  3–5 second prompt usually comes back in about a second.
+- Missing keys, denied microphones, rate limits, and exhausted credits surface above the composer.
+
+`pnpm tauri dev` runs an unbundled binary without the app's `Info.plist`, so macOS cannot show the
+microphone prompt. Test voice with a bundle (`pnpm tauri build --debug --bundles app`); the permission
+is tied to the signature, so reset it with `tccutil reset Microphone app.codie.desktop` after
+re-signing.
+
+## Reading messages aloud
+
+Every finished assistant message has a **Read aloud** action next to **Copy message**. It reads the
+message through macOS's built-in `say` voice; the button turns into **Stop reading** while it plays.
+
+- Markdown is reduced to speech first: fenced code, images, tables, bare URLs, and math are dropped,
+  while inline code and link labels are kept, so the reader does not dictate asterisks or URLs.
+- One message plays at a time. Starting another stops the first, and quitting the app stops playback.
+- Playback is local — there is no network request and no key.
+
 ## Workspace panes
 
 The workspace is a multi-pane shell. The sidebar and chat are always present; optional panes
@@ -254,6 +334,14 @@ The composer’s **Plan** switch starts off (Build). Turn it on (or press `⌘�
   Build. The composer placeholder changes to a planning prompt.
 - The mode is implemented over RPC (`set_plan_mode`, `plan_mode` in `get_state`), so other clients
   can use it too.
+
+## Settings
+
+`⌘,` opens a macOS-style settings sheet with a category sidebar: **General** (appearance, binary,
+locations), **Models & Provider**, **Voice**, **Subagents**, **Extensions**, **Editor**, and
+**Advanced**. Each pane groups related rows in inset cards; switches take effect immediately, while
+panes with editable fields keep their own **Save** button and disable it until something changes. The
+sheet remembers the last pane, closes with Escape or Done, and arrow keys move between categories.
 
 ## Model changes
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   autocompletion,
   completionStatus,
@@ -6,7 +6,14 @@ import {
   type CompletionContext,
   type CompletionResult,
 } from "@codemirror/autocomplete";
-import { defaultKeymap, history, historyKeymap, insertNewline } from "@codemirror/commands";
+import {
+  defaultKeymap,
+  history,
+  historyKeymap,
+  insertNewline,
+  redo,
+  undo,
+} from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
 import { Compartment, EditorState, Prec } from "@codemirror/state";
 import {
@@ -16,6 +23,16 @@ import {
   placeholder as placeholderExtension,
 } from "@codemirror/view";
 import { listWorkspaceFiles, type WorkspaceFile } from "../lib/ipc";
+import { copyText, readClipboardText } from "../lib/clipboard";
+import {
+  prepareEditorContextMenu,
+  selectedText,
+  type EditorMenuAnchor,
+} from "../lib/editorContext";
+import {
+  EditorContextMenu,
+  type EditorContextMenuState,
+} from "./EditorContextMenu";
 
 export interface SlashCommand {
   id: string;
@@ -201,6 +218,7 @@ export function CodeEditor({
 }: CodeEditorProps) {
   const container = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
+  const [menuAnchor, setMenuAnchor] = useState<EditorMenuAnchor | null>(null);
   const onChangeRef = useRef(onChange);
   const onSubmitRef = useRef(onSubmit);
   const disabledRef = useRef(disabled);
@@ -215,6 +233,57 @@ export function CodeEditor({
   disabledRef.current = disabled;
   workspaceRef.current = workspace;
   slashRef.current = slashCommands ?? [];
+
+  const copySelection = useCallback(async () => {
+    const instance = view.current;
+    if (!instance) {
+      return;
+    }
+    const text = selectedText(instance);
+    if (!text) {
+      return;
+    }
+    await copyText(text);
+    instance.focus();
+  }, []);
+
+  const cutSelection = useCallback(async () => {
+    const instance = view.current;
+    if (!instance) {
+      return;
+    }
+    const text = selectedText(instance);
+    if (!text) {
+      return;
+    }
+    await copyText(text);
+    instance.dispatch(instance.state.replaceSelection(""));
+    instance.focus();
+  }, []);
+
+  const pasteSelection = useCallback(async () => {
+    const instance = view.current;
+    if (!instance) {
+      return;
+    }
+    const text = await readClipboardText();
+    if (!text) {
+      return;
+    }
+    instance.dispatch(instance.state.replaceSelection(text));
+    instance.focus();
+  }, []);
+
+  const selectAll = useCallback(() => {
+    const instance = view.current;
+    if (!instance) {
+      return;
+    }
+    instance.dispatch({
+      selection: { anchor: 0, head: instance.state.doc.length },
+    });
+    instance.focus();
+  }, []);
 
   useEffect(() => {
     if (!container.current) {
@@ -275,6 +344,12 @@ export function CodeEditor({
             onChangeRef.current(update.state.doc.toString());
           }
         }),
+        EditorView.domEventHandlers({
+          contextmenu(event, target) {
+            setMenuAnchor(prepareEditorContextMenu(target, event));
+            return true;
+          },
+        }),
       ],
     });
 
@@ -325,5 +400,95 @@ export function CodeEditor({
     }
   }, [focusSignal]);
 
-  return <div className="editor-host" ref={container} />;
+  const closeMenu = useCallback(() => setMenuAnchor(null), []);
+  const menu: EditorContextMenuState | null = menuAnchor
+    ? {
+        x: menuAnchor.x,
+        y: menuAnchor.y,
+        items: [
+          {
+            id: "cut",
+            label: "Cut",
+            icon: "cut",
+            shortcut: "⌘X",
+            disabled: !menuAnchor.hasSelection || menuAnchor.readOnly,
+            run: cutSelection,
+          },
+          {
+            id: "copy",
+            label: "Copy",
+            icon: "copy",
+            shortcut: "⌘C",
+            disabled: !menuAnchor.hasSelection,
+            run: copySelection,
+          },
+          {
+            id: "paste",
+            label: "Paste",
+            icon: "paste",
+            shortcut: "⌘V",
+            disabled: menuAnchor.readOnly,
+            run: pasteSelection,
+          },
+          {
+            id: "select-all",
+            label: "Select All",
+            icon: "select-all",
+            shortcut: "⌘A",
+            run: selectAll,
+          },
+          {
+            id: "undo",
+            label: "Undo",
+            icon: "undo",
+            shortcut: "⌘Z",
+            separatorBefore: true,
+            disabled: !menuAnchor.canUndo || menuAnchor.readOnly,
+            run: () => {
+              const instance = view.current;
+              if (instance) {
+                instance.focus();
+                undo(instance);
+              }
+            },
+          },
+          {
+            id: "redo",
+            label: "Redo",
+            icon: "redo",
+            shortcut: "⇧⌘Z",
+            disabled: !menuAnchor.canRedo || menuAnchor.readOnly,
+            run: () => {
+              const instance = view.current;
+              if (instance) {
+                instance.focus();
+                redo(instance);
+              }
+            },
+          },
+          {
+            id: "submit",
+            label: "Submit",
+            icon: "arrow-up",
+            shortcut: "⌘↵",
+            separatorBefore: true,
+            disabled: menuAnchor.readOnly,
+            run: () => {
+              const instance = view.current;
+              if (instance) {
+                instance.focus();
+                onSubmitRef.current();
+              }
+            },
+          },
+        ],
+      }
+    : null;
+
+  return (
+    <>
+      <div className="editor-host" ref={container} />
+      <EditorContextMenu menu={menu} onClose={closeMenu} />
+    </>
+  );
 }

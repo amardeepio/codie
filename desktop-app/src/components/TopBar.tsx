@@ -39,6 +39,7 @@ interface TopBarProps {
   onTogglePane: (pane: PaneId) => void;
   onResetPanes: () => void;
   onOpenSettings: () => void;
+  onOpenModelSettings: () => void;
   onToggleDetails: () => void;
   onOpenPalette: () => void;
   canExport: boolean;
@@ -66,6 +67,7 @@ export function TopBar({
   onTogglePane,
   onResetPanes,
   onOpenSettings,
+  onOpenModelSettings,
   onToggleDetails,
   onOpenPalette,
   canExport,
@@ -499,7 +501,7 @@ export function TopBar({
             </div>
           ) : null}
         </div>
-        <button type="button" className="model-chip" onClick={onOpenSettings} title="Model settings">
+        <button type="button" className="model-chip" onClick={onOpenModelSettings} title="Model settings">
           <span className="model-spark">
             <Icon name="spark" size={12} />
           </span>

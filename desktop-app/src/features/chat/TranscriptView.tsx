@@ -173,6 +173,7 @@ export function Transcript({
                   actions={actions}
                   canRetry={canRetry}
                   collapseEpoch={collapseEpoch}
+                  speechId={row.entry.key}
                 />
               )}
             </div>

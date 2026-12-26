@@ -2,7 +2,9 @@
 
 pub mod bridge;
 mod commands;
+mod speech;
 mod terminal;
+mod voice;
 
 use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
 use tauri::{Emitter, Manager, RunEvent};
@@ -117,6 +119,15 @@ pub fn run() {
             commands::save_text_report,
             commands::print_window,
             commands::pick_attachments,
+            voice::voice_status,
+            voice::voice_start,
+            voice::voice_stop,
+            voice::voice_cancel,
+            voice::voice_level,
+            voice::open_microphone_settings,
+            speech::speak_text,
+            speech::stop_speaking,
+            speech::speech_active,
             commands::list_sessions,
             commands::rename_session,
             commands::export_session,
@@ -127,6 +138,7 @@ pub fn run() {
         .expect("failed to build the Codie desktop app")
         .run(|app, event| {
             if let RunEvent::ExitRequested { .. } = event {
+                speech::stop_speaking();
                 if let Some(state) = app.try_state::<AppState>() {
                     tauri::async_runtime::block_on(state.stop_all());
                 }

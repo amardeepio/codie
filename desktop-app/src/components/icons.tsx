@@ -14,6 +14,9 @@ export type IconName =
   | "dots"
   | "shield"
   | "globe"
+  | "mic"
+  | "speaker"
+  | "stop"
   | "at"
   | "terminal"
   | "flask"
@@ -29,7 +32,15 @@ export type IconName =
   | "layout"
   | "eye"
   | "eye-off"
-  | "external";
+  | "external"
+  | "star"
+  | "archive"
+  | "cut"
+  | "copy"
+  | "paste"
+  | "undo"
+  | "redo"
+  | "select-all";
 
 const PATHS: Record<IconName, ReactNode> = {
   spark: (
@@ -91,6 +102,19 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M4 12h16M12 4c2.2 2.2 3.3 5 3.3 8S14.2 17.8 12 20c-2.2-2.2-3.3-5-3.3-8S9.8 6.2 12 4Z" />
     </>
   ),
+  mic: (
+    <>
+      <rect x="9" y="3.5" width="6" height="10.5" rx="3" />
+      <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5M9 20.5h6" />
+    </>
+  ),
+  speaker: (
+    <>
+      <path d="M4 9.5h3.2L12 6v12l-4.8-3.5H4z" />
+      <path d="M15.5 9.2a4 4 0 0 1 0 5.6M18 6.7a7.4 7.4 0 0 1 0 10.6" />
+    </>
+  ),
+  stop: <rect x="7" y="7" width="10" height="10" rx="2" />,
   at: (
     <>
       <circle cx="12" cy="12" r="3.4" />
@@ -168,6 +192,43 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M14 4.5h5.5V10" />
       <path d="M19 5 11 13" />
       <path d="M18.5 14v4a1.5 1.5 0 0 1-1.5 1.5H5.5A1.5 1.5 0 0 1 4 18V6.5A1.5 1.5 0 0 1 5.5 5H10" />
+    </>
+  ),
+  star: (
+    <path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9L12 3.5Z" />
+  ),
+  archive: (
+    <>
+      <rect x="3.5" y="4.5" width="17" height="4" rx="1.2" />
+      <path d="M5 8.5v9a1.5 1.5 0 0 0 1.5 1.5h11a1.5 1.5 0 0 0 1.5-1.5v-9" />
+      <path d="M10 12h4" />
+    </>
+  ),
+  cut: (
+    <>
+      <circle cx="6.5" cy="7" r="2.5" />
+      <circle cx="6.5" cy="17" r="2.5" />
+      <path d="m8.5 8.5 10 7.5M8.5 15.5l10-7.5" />
+    </>
+  ),
+  copy: (
+    <>
+      <rect x="8.5" y="8.5" width="11" height="11" rx="2" />
+      <path d="M15.5 8.5v-2a2 2 0 0 0-2-2h-6a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2" />
+    </>
+  ),
+  paste: (
+    <>
+      <rect x="5.5" y="5.5" width="13" height="15" rx="2" />
+      <path d="M9 5.5V4.2a1.2 1.2 0 0 1 1.2-1.2h3.6A1.2 1.2 0 0 1 15 4.2v1.3M9 12h6M9 15.5h4" />
+    </>
+  ),
+  undo: <path d="M9 7 4.5 11.5 9 16M5 11.5h9a5 5 0 0 1 5 5v1" />,
+  redo: <path d="m15 7 4.5 4.5L15 16M19 11.5h-9a5 5 0 0 0-5 5v1" />,
+  "select-all": (
+    <>
+      <path d="M5 8V5h3M16 5h3v3M19 16v3h-3M8 19H5v-3" />
+      <rect x="9" y="9" width="6" height="6" rx="1" />
     </>
   ),
 };
