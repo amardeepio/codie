@@ -10,6 +10,16 @@ has optional Changes, Files, Terminal, and Inspector panes with a persisted layo
 resizable; and the composer has an explicit Plan/Build switch. A first-run wizard detects the CLI,
 picks a workspace, and configures a provider, API key, model, and thinking level.
 
+## Screenshots
+
+<p align="center">
+  <img src="../assets/desktop.png" alt="Codie Desktop showing the session sidebar, chat home, files pane, and inspector" width="1000">
+</p>
+
+<p align="center">
+  <img src="../assets/desktop-settings.png" alt="Codie Desktop Settings dialog on the Models &amp; Provider pane" width="1000">
+</p>
+
 ## Requirements
 
 - macOS 13 or newer
