@@ -29,8 +29,9 @@ estimates, and a 7 KiB project-memory entry cap. `0.9.5` brought subagent delega
 attributed child permission requests to the asking agent, and moved the project to MIT-only licensing. `0.9.6`
 brings MCP client support for stdio and Streamable HTTP servers, OAuth and header authentication, live tool
 refresh, and the `codie mcp` management commands. `1.0.0` adds explicit Plan mode and session branching over RPC
-and introduces the desktop app preview. Signing, notarization, SBOM, fuzzing, and the full terminal matrix remain
-open after `1.0.0`.
+and introduces the desktop app preview. `1.0.1` adds desktop voice prompts, read-aloud, redesigned settings,
+generated themes, and editor tools, and honors saved models outside the bundled catalog. Signing, notarization,
+SBOM, fuzzing, and the full terminal matrix remain open after `1.0.1`.
 
 ## Phase 0 exit criteria (met 2026-11-11)
 

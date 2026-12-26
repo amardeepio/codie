@@ -4,7 +4,7 @@ codie is built in gated phases. Each phase ends with a demoable, installable art
 No phase starts before the previous phase's exit criteria are met. Durations are planning bounds for one
 full-time engineer, not commitments; the exit criteria are the real gate.
 
-**Current status: `1.0.0` released.** Phase 7 hardening continues: signing, notarization, SBOM, fuzzing, and the
+**Current status: `1.0.1` released.** Phase 7 hardening continues: signing, notarization, SBOM, fuzzing, and the
 full terminal matrix remain open. `0.1.0` shipped the
 headless core, `0.2.0` the interactive app, `0.3.0` full-fidelity sessions, `0.4.0` customization and trust,
 `0.5.0` RPC and export, `0.6.0` the TUI refresh, and `0.7.0` the out-of-process extension protocol, hooks,
@@ -24,8 +24,9 @@ project-memory entry cap. `0.9.5` brought subagent delegation to RPC and GUI cli
 requests to the asking agent, and moved the project to MIT-only licensing. `0.9.6` adds MCP client support for
 stdio and Streamable HTTP servers, header and OAuth authentication, live tool refresh, and the `codie mcp`
 management commands. `1.0.0` adds explicit Plan mode and session branching over RPC and introduces the desktop
-app preview. Signing, notarization, SBOM, fuzzing, and the full terminal
-matrix remain open after `1.0.0`.
+app preview. `1.0.1` adds desktop voice prompts, read-aloud, redesigned settings, generated themes, and editor
+tools, and honors saved models outside the bundled catalog. Signing, notarization, SBOM, fuzzing, and the full
+terminal matrix remain open after `1.0.1`.
 
 ## Phase summary
 
