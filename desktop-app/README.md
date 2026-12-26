@@ -1,14 +1,50 @@
-# Codie Desktop
+<p align="center">
+  <img src="../assets/codie.svg" alt="Codie logo" width="112" height="112">
+</p>
 
-Native desktop client for codie, built with Tauri 2. The app is a thin Rust bridge over
-`codie --mode rpc` plus a React/TypeScript UI. It is not a terminal emulator.
+<h1 align="center">Codie Desktop</h1>
 
-Status: **preview** — the desktop has a full chat loop with tool cards, diffs, approvals, and a
-markdown transcript; attachments, `@` file mentions, `/` commands, and inline charts/screenshots
-work; sessions can be searched, resumed, renamed, and exported; settings are editable; the workspace
-has optional Changes, Files, Terminal, and Inspector panes with a persisted layout; the sidebar is
-resizable; and the composer has an explicit Plan/Build switch. A first-run wizard detects the CLI,
-picks a workspace, and configures a provider, API key, model, and thinking level.
+<p align="center">
+  <strong>A native desktop client for Codie — Rust bridge, Tauri 2 shell, React UI.</strong>
+</p>
+
+<p align="center">
+  <a href="https://www.rust-lang.org/"><img alt="Rust 1.91" src="https://img.shields.io/badge/Rust-1.91-000000?style=for-the-badge&logo=rust&logoColor=white"></a>
+  <a href="https://tauri.app/"><img alt="Tauri 2.12" src="https://img.shields.io/badge/Tauri-2.12-24C8DB?style=for-the-badge&logo=tauri&logoColor=white"></a>
+  <a href="https://react.dev/"><img alt="React 19" src="https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react&logoColor=black"></a>
+  <a href="https://www.typescriptlang.org/"><img alt="TypeScript 5.9" src="https://img.shields.io/badge/TypeScript-5.9-3178C6?style=for-the-badge&logo=typescript&logoColor=white"></a>
+  <a href="https://vite.dev/"><img alt="Vite 7" src="https://img.shields.io/badge/Vite-7-646CFF?style=for-the-badge&logo=vite&logoColor=white"></a>
+</p>
+
+<p align="center">
+  <a href="https://nodejs.org/"><img alt="Node 22" src="https://img.shields.io/badge/Node-22-5FA04E?style=for-the-badge&logo=nodedotjs&logoColor=white"></a>
+  <a href="https://pnpm.io/"><img alt="pnpm 10" src="https://img.shields.io/badge/pnpm-10-F69220?style=for-the-badge&logo=pnpm&logoColor=white"></a>
+  <img alt="Platform: macOS 13+" src="https://img.shields.io/badge/platform-macOS%2013%2B-111827?style=for-the-badge&logo=apple&logoColor=white">
+  <img alt="Version: 0.1.0 preview" src="https://img.shields.io/badge/version-0.1.0%20preview-F59E0B?style=for-the-badge">
+  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-6E4AFF?style=for-the-badge">
+</p>
+
+Codie Desktop is a native desktop client for [Codie](../README.md). It pairs a thin Rust bridge over
+`codie --mode rpc` with a React/TypeScript UI rendered in a Tauri 2 webview. It is not a terminal
+emulator.
+
+> **Preview status** — the app covers a full chat loop with tool cards, diffs, approvals, and a
+> markdown transcript; attachments, `@` file mentions, `/` commands, and inline charts/screenshots;
+> searchable, resumable, renameable, and exportable sessions; editable settings; optional Changes,
+> Files, Terminal, and Inspector panes with persisted layouts; a resizable sidebar; Plan/Build
+> switches; and a first-run wizard that detects the CLI, picks a workspace, and configures a
+> provider, API key, model, and thinking level.
+
+## Highlights
+
+- **Chat and tooling** — streaming markdown transcripts, tool cards with diffs and ANSI output,
+  approval prompts, Plan/Build modes, and subagent delegation cards.
+- **Workspace shell** — tabbed editor with markdown/image previews, Changes review with line
+  comments, lazy Files tree, native PTY Terminal, and session Inspector.
+- **Native integrations** — voice prompts with local capture and OpenRouter transcription, read-aloud
+  output via macOS `say`, provider/model settings, and multiple independent windows.
+- **Bring your own sidecar** — point the app at any `codie` binary with `CODIE_DESKTOP_BIN`, or use
+  the bundled `scripts/fake-sidecar.py` for offline UI development.
 
 ## Screenshots
 
