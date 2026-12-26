@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { CodeEditor, type SlashCommand } from "./CodeEditor";
 import { AttachmentTray } from "./AttachmentTray";
 import { Icon } from "./icons";
+import { VoiceControl } from "./VoiceControl";
 import type { AttachmentInput } from "../lib/ipc";
-import { pickAttachments } from "../lib/ipc";
+import { pickAttachments, voiceCancel, voiceStart, voiceStatus, voiceStop } from "../lib/ipc";
+import { loadVoiceLanguage, mergeTranscript, voiceErrorMessage, type VoicePhase } from "../lib/voice";
 import {
   addAttachments,
   draftFromFile,
@@ -94,6 +96,12 @@ export function Composer({
   const [dragActive, setDragActive] = useState(false);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [seedSignal, setSeedSignal] = useState(0);
+  const [voicePhase, setVoicePhase] = useState<VoicePhase>("idle");
+  const [voiceSeconds, setVoiceSeconds] = useState(0);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [voiceConfigured, setVoiceConfigured] = useState(true);
+  const voicePhaseRef = useRef<VoicePhase>(voicePhase);
+  voicePhaseRef.current = voicePhase;
 
   // The editor can seed a prompt ("Ask Codie about the selection", "Add to
   // context"). Append it to the draft and focus the composer.
@@ -214,6 +222,152 @@ export function Composer({
       void addFiles(files);
     },
     [addFiles],
+  );
+
+  // Voice prompts: native capture happens in Rust, so the webview never asks
+  // for the microphone. The transcript arrives after recording stops.
+  useEffect(() => {
+    if (!connected) {
+      return;
+    }
+    let cancelled = false;
+    void voiceStatus()
+      .then((status) => {
+        if (!cancelled) {
+          setVoiceConfigured(status.configured);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [connected]);
+
+  const stopVoice = useCallback(async () => {
+    if (voicePhaseRef.current !== "recording") {
+      return;
+    }
+    setVoicePhase("transcribing");
+    try {
+      const result = await voiceStop();
+      setText((current) => mergeTranscript(current, result.text));
+      setSeedSignal((value) => value + 1);
+    } catch (error) {
+      setVoiceError(voiceErrorMessage(error));
+    } finally {
+      setVoicePhase("idle");
+      setVoiceSeconds(0);
+    }
+  }, []);
+
+  const startVoice = useCallback(async () => {
+    if (!connected || voicePhaseRef.current !== "idle") {
+      return;
+    }
+    if (!voiceConfigured) {
+      setVoiceError(
+        voiceErrorMessage(
+          "No OpenRouter key was found for voice prompts. Run `codie auth login openrouter`.",
+        ),
+      );
+      return;
+    }
+    setVoiceError(null);
+    setVoicePhase("starting");
+    try {
+      await voiceStart(loadVoiceLanguage() || null);
+      setVoicePhase("recording");
+      setVoiceSeconds(0);
+    } catch (error) {
+      setVoicePhase("idle");
+      const message = voiceErrorMessage(error);
+      if (!/cancelled/i.test(message)) {
+        setVoiceError(message);
+      }
+    }
+  }, [connected, voiceConfigured]);
+
+  const toggleVoice = useCallback(() => {
+    if (voicePhaseRef.current === "recording") {
+      void stopVoice();
+    } else if (voicePhaseRef.current === "idle") {
+      void startVoice();
+    }
+  }, [startVoice, stopVoice]);
+
+  const cancelVoice = useCallback(() => {
+    if (
+      voicePhaseRef.current !== "recording" &&
+      voicePhaseRef.current !== "starting"
+    ) {
+      return;
+    }
+    setVoicePhase("idle");
+    setVoiceSeconds(0);
+    void voiceCancel().catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (voicePhase !== "recording") {
+      return;
+    }
+    const startedAt = Date.now();
+    const handle = window.setInterval(() => {
+      setVoiceSeconds((Date.now() - startedAt) / 1000);
+    }, 250);
+    return () => window.clearInterval(handle);
+  }, [voicePhase]);
+
+  // The backend caps recordings at 60 s; stop a moment before so the last
+  // words still reach the recognizer.
+  useEffect(() => {
+    if (voicePhase === "recording" && voiceSeconds >= 59.5) {
+      void stopVoice();
+    }
+  }, [stopVoice, voicePhase, voiceSeconds]);
+
+  useEffect(() => {
+    if (!active) {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && voicePhaseRef.current === "recording") {
+        event.preventDefault();
+        cancelVoice();
+        return;
+      }
+      if (event.key === "Escape" && voicePhaseRef.current === "starting") {
+        event.preventDefault();
+        cancelVoice();
+        return;
+      }
+      if (event.metaKey && event.shiftKey && event.key.toLowerCase() === "d") {
+        event.preventDefault();
+        toggleVoice();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [active, cancelVoice, toggleVoice]);
+
+  // Leaving the tab stops a recording; the transcript belongs to the tab that
+  // started it.
+  useEffect(() => {
+    if (active || voicePhaseRef.current !== "recording") {
+      return;
+    }
+    setVoicePhase("idle");
+    setVoiceSeconds(0);
+    void voiceCancel().catch(() => undefined);
+  }, [active]);
+
+  useEffect(
+    () => () => {
+      if (voicePhaseRef.current !== "idle") {
+        void voiceCancel().catch(() => undefined);
+      }
+    },
+    [],
   );
 
   // Tauri forwards native file drops; the DOM drop event does not carry paths.
@@ -381,7 +535,10 @@ export function Composer({
         : "Ask Codie to read, edit, or explain this repository…";
 
   const submitLabel = running ? (mode === "steer" ? "Steer" : "Queue") : "Send";
-  const canSubmit = connected && (text.trim().length > 0 || attachments.length > 0);
+  const canSubmit =
+    connected &&
+    voicePhase === "idle" &&
+    (text.trim().length > 0 || attachments.length > 0);
   const totalImageBytes = attachments.reduce(
     (sum, item) => sum + (item.kind === "image" ? item.bytes : 0),
     0,
@@ -436,7 +593,24 @@ export function Composer({
         </div>
       ) : null}
 
-      <div className={`composer${connected ? "" : " is-disabled"}`}>
+      {voiceError ? (
+        <div className="composer-attachment-error" role="alert">
+          <span>{voiceError}</span>
+          <button
+            type="button"
+            className="link-button"
+            onClick={() => setVoiceError(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      ) : null}
+
+      <div
+        className={`composer${connected ? "" : " is-disabled"}${
+          voicePhase === "recording" ? " is-recording" : ""
+        }`}
+      >
         <CodeEditor
           value={text}
           placeholder={placeholder}
@@ -518,11 +692,19 @@ export function Composer({
 
           <div className="composer-submit">
             <span className="composer-hint">
-              {attachments.length > 0
-                ? `${attachments.length} attached${totalImageBytes > 0 ? ` · ${formatBytes(totalImageBytes)}` : ""}`
-                : null}
-              {attachments.length > 0 ? " · " : ""}
-              Shift + <kbd>↵</kbd> for newline
+              {voicePhase === "recording" ? (
+                "Recording · click the mic to stop · Esc to cancel"
+              ) : voicePhase === "transcribing" ? (
+                "Transcribing your recording…"
+              ) : (
+                <>
+                  {attachments.length > 0
+                    ? `${attachments.length} attached${totalImageBytes > 0 ? ` · ${formatBytes(totalImageBytes)}` : ""}`
+                    : null}
+                  {attachments.length > 0 ? " · " : ""}
+                  Shift + <kbd>↵</kbd> for newline
+                </>
+              )}
             </span>
             {running ? (
               <div className="composer-mode" role="group" aria-label="Message behavior">
@@ -549,6 +731,14 @@ export function Composer({
                 Stop
               </button>
             ) : null}
+            <VoiceControl
+              phase={voicePhase}
+              seconds={voiceSeconds}
+              configured={voiceConfigured}
+              disabled={!connected}
+              onToggle={toggleVoice}
+              onCancel={cancelVoice}
+            />
             <button
               type="button"
               className="button primary send-button"

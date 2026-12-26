@@ -1,8 +1,10 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { CopyButton } from "../../components/CopyButton";
+import { Icon } from "../../components/icons";
 import { WorkspaceImage } from "../../components/WorkspaceImage";
 import type { Content, Message } from "../../lib/protocol";
 import { textOf, thinkingOf, toolCallsOf } from "../../lib/protocol";
+import { toggleSpeech, useSpeech } from "../../lib/speech";
 import { Markdown } from "./Markdown";
 import { SubagentCard, SubagentResultCard } from "./SubagentCard";
 import { ToolCard, ToolResultCard } from "./ToolCard";
@@ -24,6 +26,8 @@ interface MessageViewProps {
   actions: ChatActions;
   canRetry: boolean;
   collapseEpoch?: number;
+  /** Stable transcript entry key, used to track read-aloud playback. */
+  speechId?: number;
 }
 
 function imagesOf(content: Content[]) {
@@ -106,6 +110,7 @@ function AssistantEntry({
   actions,
   canRetry,
   collapseEpoch = 0,
+  speechId,
 }: {
   message: Extract<Message, { role: "assistant" }>;
   tools: Record<string, ToolState>;
@@ -114,12 +119,15 @@ function AssistantEntry({
   actions: ChatActions;
   canRetry: boolean;
   collapseEpoch?: number;
+  speechId?: number;
 }) {
   const text = textOf(message.content);
   const thinking = thinkingOf(message.content);
   const calls = toolCallsOf(message.content);
   const streaming = message.stop_reason === "pending";
   const failed = message.stop_reason === "error" || Boolean(message.error_message);
+  const speakable = speechId !== undefined && text.trim().length > 0;
+  const speaking = useSpeech(speakable ? String(speechId) : null);
 
   return (
     <article className="entry entry-assistant">
@@ -198,6 +206,18 @@ function AssistantEntry({
       {!streaming && (text || failed || calls.length > 0) ? (
         <div className="entry-actions">
           {text ? <CopyButton text={text} label="Copy message" /> : null}
+          {speakable ? (
+            <button
+              type="button"
+              className={`link-button speech-button${speaking ? " is-speaking" : ""}`}
+              aria-pressed={speaking}
+              title={speaking ? "Stop reading this message" : "Read this message aloud"}
+              onClick={() => void toggleSpeech(String(speechId), text)}
+            >
+              <Icon name={speaking ? "stop" : "speaker"} size={12} />
+              {speaking ? "Stop reading" : "Read aloud"}
+            </button>
+          ) : null}
           {canRetry && !message.error_message ? (
             <button type="button" className="link-button" onClick={actions.retry}>
               Retry
@@ -217,6 +237,7 @@ export const MessageView = memo(function MessageView({
   actions,
   canRetry,
   collapseEpoch = 0,
+  speechId,
 }: MessageViewProps) {
   switch (message.role) {
     case "user":
@@ -231,6 +252,7 @@ export const MessageView = memo(function MessageView({
           actions={actions}
           canRetry={canRetry}
           collapseEpoch={collapseEpoch}
+          speechId={speechId}
         />
       );
     case "tool_result":

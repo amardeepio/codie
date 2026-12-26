@@ -1,5 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { listWorkspaceDir, type WorkspaceEntry } from "../../lib/ipc";
+import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { createPortal } from "react-dom";
+import {
+  listWorkspaceDir,
+  openInEditor,
+  revealPath,
+  type WorkspaceEntry,
+} from "../../lib/ipc";
+import { copyText } from "../../lib/clipboard";
+import { useEditorStatus } from "../../lib/editor";
 import { baseName, loadFilesSession, saveFilesSession } from "../../lib/files";
 import { Icon } from "../icons";
 import { PaneFrame } from "./PaneFrame";
@@ -18,6 +26,42 @@ interface TreeLevelProps {
   expanded: Record<string, boolean>;
   onToggleDir: (entry: WorkspaceEntry) => void;
   onOpenFile: (entry: WorkspaceEntry) => void;
+  onContextMenu: (entry: WorkspaceEntry, event: ReactMouseEvent<HTMLButtonElement>) => void;
+}
+
+interface FileMenuState {
+  entry: WorkspaceEntry;
+  x: number;
+  y: number;
+}
+
+const REFRESH_INTERVAL_MS = 2500;
+
+function sameEntries(left: WorkspaceEntry[], right: WorkspaceEntry[]): boolean {
+  if (left.length !== right.length) {
+    return false;
+  }
+  return left.every((entry, index) => {
+    const other = right[index];
+    return (
+      entry.path === other.path &&
+      entry.kind === other.kind &&
+      entry.name === other.name &&
+      entry.size === other.size
+    );
+  });
+}
+
+function revealLabel(): string {
+  const platform =
+    typeof navigator === "undefined" ? "" : `${navigator.platform} ${navigator.userAgent}`;
+  if (/Mac/i.test(platform)) {
+    return "Reveal in Finder";
+  }
+  if (/Win/i.test(platform)) {
+    return "Show in Explorer";
+  }
+  return "Open Containing Folder";
 }
 
 function TreeLevel({
@@ -29,6 +73,7 @@ function TreeLevel({
   expanded,
   onToggleDir,
   onOpenFile,
+  onContextMenu,
 }: TreeLevelProps) {
   const indent = 6 + depth * 13;
   if (loading[path]) {
@@ -72,6 +117,10 @@ function TreeLevel({
               style={{ paddingLeft: indent }}
               title={entry.path}
               onClick={() => (directory ? onToggleDir(entry) : onOpenFile(entry))}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                onContextMenu(entry, event);
+              }}
             >
               <span className="file-row-caret">
                 {directory ? (
@@ -91,6 +140,7 @@ function TreeLevel({
                 expanded={expanded}
                 onToggleDir={onToggleDir}
                 onOpenFile={onOpenFile}
+                onContextMenu={onContextMenu}
               />
             ) : null}
           </div>
@@ -117,19 +167,36 @@ export function FilesPane({ workspace, onClose }: FilesPaneProps) {
   const [dirErrors, setDirErrors] = useState<Record<string, string>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [showIgnored, setShowIgnored] = useState(false);
+  const [menu, setMenu] = useState<FileMenuState | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const inflightRef = useRef<Set<string>>(new Set());
 
   const showIgnoredRef = useRef(false);
   showIgnoredRef.current = showIgnored;
   const directoriesRef = useRef(directories);
   directoriesRef.current = directories;
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
   const persistedWorkspace = useRef<string | null>(null);
+  const editorStatus = useEditorStatus();
 
   const loadDir = useCallback(
-    async (path: string) => {
+    async (path: string, background = false) => {
       const target = workspace;
       const ignored = showIgnoredRef.current;
-      setLoadingDirs((current) => ({ ...current, [path]: true }));
+      const requestKey = `${target}\u0000${path}\u0000${ignored ? "1" : "0"}`;
+      if (inflightRef.current.has(requestKey)) {
+        return;
+      }
+      inflightRef.current.add(requestKey);
+      if (!background) {
+        setLoadingDirs((current) => ({ ...current, [path]: true }));
+      }
       setDirErrors((current) => {
+        if (!(path in current)) {
+          return current;
+        }
         const next = { ...current };
         delete next[path];
         return next;
@@ -139,15 +206,29 @@ export function FilesPane({ workspace, onClose }: FilesPaneProps) {
         if (workspaceRef.current !== target) {
           return;
         }
-        setDirectories((current) => ({ ...current, [path]: entries }));
+        setDirectories((current) => {
+          const previous = current[path];
+          if (previous && sameEntries(previous, entries)) {
+            return current;
+          }
+          return { ...current, [path]: entries };
+        });
       } catch (error) {
         if (workspaceRef.current !== target) {
           return;
         }
         setDirErrors((current) => ({ ...current, [path]: errorMessage(error) }));
       } finally {
+        inflightRef.current.delete(requestKey);
         if (workspaceRef.current === target) {
-          setLoadingDirs((current) => ({ ...current, [path]: false }));
+          setLoadingDirs((current) => {
+            if (!current[path]) {
+              return current;
+            }
+            const next = { ...current };
+            delete next[path];
+            return next;
+          });
         }
       }
     },
@@ -155,11 +236,14 @@ export function FilesPane({ workspace, onClose }: FilesPaneProps) {
   );
 
   useEffect(() => {
+    inflightRef.current.clear();
     const session = loadFilesSession(workspace);
     const expandedPaths = session?.expanded ?? [];
     setDirectories({});
     setLoadingDirs({});
     setDirErrors({});
+    setMenu(null);
+    setActionError(null);
     setExpanded(Object.fromEntries(expandedPaths.map((path) => [path, true])));
     const ignored = session?.showIgnored ?? false;
     setShowIgnored(ignored);
@@ -181,12 +265,24 @@ export function FilesPane({ workspace, onClose }: FilesPaneProps) {
     });
   }, [workspace, expanded, showIgnored]);
 
+  const refreshAll = useCallback(
+    (background = true) => {
+      const paths = new Set<string>(["", ...Object.keys(directoriesRef.current)]);
+      for (const [path, open] of Object.entries(expandedRef.current)) {
+        if (open) {
+          paths.add(path);
+        }
+      }
+      for (const path of paths) {
+        void loadDir(path, background);
+      }
+    },
+    [loadDir],
+  );
+
   const refresh = useCallback(() => {
-    const paths = ["", ...Object.keys(expanded).filter((path) => expanded[path])];
-    for (const path of paths) {
-      void loadDir(path);
-    }
-  }, [expanded, loadDir]);
+    refreshAll(true);
+  }, [refreshAll]);
 
   // Reload the folder the agent just wrote to, so the tree shows new files.
   useEffect(() => {
@@ -201,12 +297,76 @@ export function FilesPane({ workspace, onClose }: FilesPaneProps) {
       const path = detail.path;
       const parent = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
       if (parent === "" || directoriesRef.current[parent]) {
-        void loadDir(parent);
+        void loadDir(parent, true);
       }
     };
     window.addEventListener("codie-file-changed", onChanged);
     return () => window.removeEventListener("codie-file-changed", onChanged);
   }, [loadDir]);
+
+  // A broader refresh after an agent run covers shell/MCP changes as well.
+  useEffect(() => {
+    const onFilesChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ workspace?: string }>).detail;
+      if (detail?.workspace && detail.workspace !== workspaceRef.current) {
+        return;
+      }
+      refreshAll(true);
+    };
+    window.addEventListener("codie-files-changed", onFilesChanged);
+    return () => window.removeEventListener("codie-files-changed", onFilesChanged);
+  }, [refreshAll]);
+
+  // Catch changes made outside the app (VS Code, Finder, terminal) with focus
+  // refreshes plus a lightweight poll while the pane is visible.
+  useEffect(() => {
+    const onFocus = () => refreshAll(true);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        refreshAll(true);
+      }
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        refreshAll(true);
+      }
+    }, REFRESH_INTERVAL_MS);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.clearInterval(timer);
+    };
+  }, [refreshAll]);
+
+  useEffect(() => {
+    if (!menu) {
+      return;
+    }
+    const close = () => setMenu(null);
+    const onPointerDown = (event: MouseEvent) => {
+      if (menuRef.current?.contains(event.target as Node)) {
+        return;
+      }
+      setMenu(null);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMenu(null);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [menu]);
 
   const toggleDir = useCallback(
     (entry: WorkspaceEntry) => {
@@ -223,11 +383,8 @@ export function FilesPane({ workspace, onClose }: FilesPaneProps) {
     const next = !showIgnoredRef.current;
     showIgnoredRef.current = next;
     setShowIgnored(next);
-    const paths = ["", ...Object.keys(expanded).filter((path) => expanded[path])];
-    for (const path of paths) {
-      void loadDir(path);
-    }
-  }, [expanded, loadDir]);
+    refreshAll(true);
+  }, [refreshAll]);
 
   const openFile = useCallback(
     (entry: WorkspaceEntry) => {
@@ -239,6 +396,28 @@ export function FilesPane({ workspace, onClose }: FilesPaneProps) {
     },
     [workspace],
   );
+
+  const openContextMenu = useCallback(
+    (entry: WorkspaceEntry, event: ReactMouseEvent<HTMLButtonElement>) => {
+      const width = 210;
+      const height = 180;
+      const x = Math.min(event.clientX, Math.max(8, window.innerWidth - width - 8));
+      const y = Math.min(event.clientY, Math.max(8, window.innerHeight - height - 8));
+      setActionError(null);
+      setMenu({ entry, x, y });
+    },
+    [],
+  );
+
+  const runAction = useCallback(async (action: () => Promise<void> | void) => {
+    setMenu(null);
+    setActionError(null);
+    try {
+      await action();
+    } catch (error) {
+      setActionError(errorMessage(error));
+    }
+  }, []);
 
   return (
     <PaneFrame
@@ -277,6 +456,11 @@ export function FilesPane({ workspace, onClose }: FilesPaneProps) {
             <span>{baseName(workspace)}</span>
             <span className="file-tree-hint">opens in editor</span>
           </div>
+          {actionError ? (
+            <p className="file-note is-error file-action-error" role="alert">
+              {actionError}
+            </p>
+          ) : null}
           <div className="file-tree-scroll">
             <TreeLevel
               path=""
@@ -287,10 +471,75 @@ export function FilesPane({ workspace, onClose }: FilesPaneProps) {
               expanded={expanded}
               onToggleDir={toggleDir}
               onOpenFile={openFile}
+              onContextMenu={openContextMenu}
             />
           </div>
         </div>
       </div>
+      {menu
+        ? createPortal(
+            <div
+              ref={menuRef}
+              className="session-menu file-menu"
+              role="menu"
+              style={{ left: menu.x, top: menu.y }}
+            >
+              {menu.entry.kind === "file" ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenu(null);
+                    openFile(menu.entry);
+                  }}
+                >
+                  <Icon name="file" size={13} />
+                  Open
+                </button>
+              ) : null}
+              {editorStatus?.vscode ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() =>
+                    void runAction(async () => {
+                      await openInEditor(workspace, menu.entry.path);
+                    })
+                  }
+                >
+                  <Icon name="external" size={13} />
+                  Open in VS Code
+                </button>
+              ) : null}
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() =>
+                  void runAction(async () => {
+                    await revealPath(workspace, menu.entry.path);
+                  })
+                }
+              >
+                <Icon name="folder" size={13} />
+                {revealLabel()}
+              </button>
+              <div className="session-menu-sep" />
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() =>
+                  void runAction(async () => {
+                    await copyText(menu.entry.path);
+                  })
+                }
+              >
+                <Icon name="file" size={13} />
+                Copy Path
+              </button>
+            </div>,
+            document.body,
+          )
+        : null}
     </PaneFrame>
   );
 }

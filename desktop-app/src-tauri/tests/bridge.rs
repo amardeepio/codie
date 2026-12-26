@@ -375,7 +375,9 @@ async fn omits_blank_provider_and_model_overrides() {
     )
     .expect("parse argv");
     assert!(
-        !argv.iter().any(|entry| entry == "--provider" || entry == "--model"),
+        !argv
+            .iter()
+            .any(|entry| entry == "--provider" || entry == "--model"),
         "blank overrides must not become flags: {argv:?}"
     );
 
@@ -767,4 +769,3 @@ async fn a_rejected_set_model_is_forwarded_verbatim() {
 
     supervisor.stop().await;
 }
-

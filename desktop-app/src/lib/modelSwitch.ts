@@ -56,3 +56,15 @@ export function planModelChange(input: ModelChangeInput): ModelChangePlan {
   }
   return { kind: "live", model, provider: input.runningProvider ?? input.selectedProvider };
 }
+
+/** True when the sidecar's reported selection equals the saved selection. */
+export function selectionMatchesRunning(
+  selection: { provider: string; model: string },
+  running: { provider: string; model: string } | null | undefined,
+): boolean {
+  return Boolean(
+    running &&
+      running.provider === selection.provider &&
+      running.model === selection.model,
+  );
+}

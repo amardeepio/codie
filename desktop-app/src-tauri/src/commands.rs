@@ -76,7 +76,6 @@ impl AttachmentGrants {
     }
 }
 
-
 /// Separates the window label from the tab id in the supervisor map.
 ///
 /// Tauri window labels are user-visible identifiers and cannot contain the unit
@@ -1495,6 +1494,31 @@ fn resolve_attachment_file(
 }
 
 /// Resolves a file inside the workspace, rejecting escapes and directories.
+/// Resolves a workspace file or directory, keeping the path confined to the
+/// workspace root. Used by actions that can target either a file or a folder
+/// (such as opening in VS Code).
+fn resolve_workspace_entry(workspace: &str, path: &str) -> Result<PathBuf, String> {
+    let root = PathBuf::from(workspace)
+        .canonicalize()
+        .map_err(|error| format!("workspace {workspace} is not accessible: {error}"))?;
+    let candidate = PathBuf::from(path);
+    let candidate = if candidate.is_absolute() {
+        candidate
+    } else {
+        root.join(candidate)
+    };
+    let target = candidate
+        .canonicalize()
+        .map_err(|error| format!("{path} is not accessible: {error}"))?;
+    if !target.starts_with(&root) {
+        return Err(format!("{path} is outside the workspace"));
+    }
+    if !target.is_file() && !target.is_dir() {
+        return Err(format!("{path} is not a file or directory"));
+    }
+    Ok(target)
+}
+
 fn resolve_workspace_file(workspace: &str, path: &str) -> Result<PathBuf, String> {
     let root = PathBuf::from(workspace)
         .canonicalize()
@@ -2251,9 +2275,7 @@ fn vscode_candidates() -> Vec<PathBuf> {
     let mut candidates = Vec::new();
     if cfg!(windows) {
         if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-            candidates.push(
-                PathBuf::from(local).join("Programs/Microsoft VS Code/bin/code.cmd"),
-            );
+            candidates.push(PathBuf::from(local).join("Programs/Microsoft VS Code/bin/code.cmd"));
         }
         return candidates;
     }
@@ -2268,9 +2290,8 @@ fn vscode_candidates() -> Vec<PathBuf> {
     if let Some(home) = std::env::var_os("HOME") {
         let home = PathBuf::from(home);
         candidates.push(home.join(".local/bin/code"));
-        candidates.push(
-            home.join("Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"),
-        );
+        candidates
+            .push(home.join("Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"));
     }
     candidates
 }
@@ -2323,7 +2344,7 @@ pub async fn open_in_editor(
     path: String,
     line: Option<u32>,
 ) -> Result<(), String> {
-    let target = resolve_workspace_file(&workspace, &path)?;
+    let target = resolve_workspace_entry(&workspace, &path)?;
     if let Some(cli) = vscode_cli() {
         #[cfg(windows)]
         let mut command = if cli
@@ -2331,8 +2352,7 @@ pub async fn open_in_editor(
             .and_then(|value| value.to_str())
             .is_some_and(|extension| {
                 extension.eq_ignore_ascii_case("cmd") || extension.eq_ignore_ascii_case("bat")
-            })
-        {
+            }) {
             let mut command = Command::new("cmd");
             command.arg("/C").arg(&cli);
             command
@@ -2603,7 +2623,8 @@ fn scan_extensions(home: &Path, workspace: &Path) -> Vec<ExtensionInfo> {
     let config_dir = std::env::var_os("CODIE_CONFIG_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".config").join("codie"));
-    let mut found = Vec::new();    scan_extension_root(&config_dir.join("extensions"), "user", &mut found);
+    let mut found = Vec::new();
+    scan_extension_root(&config_dir.join("extensions"), "user", &mut found);
     scan_extension_root(
         &workspace.join(".codie").join("extensions"),
         "project",
@@ -2726,8 +2747,8 @@ fn list_models_blocking() -> Result<Vec<ModelEntry>, String> {
     let binary = resolve_cli()?;
     let mut command = Command::new(&binary);
     command.args(["models", "--json"]);
-    let output =
-        run_bounded(command).map_err(|error| format!("could not run {}: {error}", binary.display()))?;
+    let output = run_bounded(command)
+        .map_err(|error| format!("could not run {}: {error}", binary.display()))?;
     if !output.success {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(format!("codie models failed: {}", stderr.trim()));
@@ -2813,6 +2834,10 @@ pub struct SessionSummary {
     /// Creation timestamp from the session header.
     #[serde(alias = "created_at")]
     pub created_at: String,
+    /// Last modification time of the session file, milliseconds since the Unix
+    /// epoch. Older payloads omit it, so it defaults to zero.
+    #[serde(default, alias = "updated_at")]
+    pub updated_at: u64,
     /// Number of persisted messages.
     pub messages: u64,
     /// Parent session for forks and clones.
@@ -2865,7 +2890,12 @@ fn list_sessions_blocking(workspaces: &[String]) -> Result<Vec<SessionSummary>, 
             return Err(error);
         }
     }
-    summaries.sort_by(|left, right| right.created_at.cmp(&left.created_at));
+    summaries.sort_by(|left, right| {
+        right
+            .updated_at
+            .cmp(&left.updated_at)
+            .then_with(|| right.created_at.cmp(&left.created_at))
+    });
     tracing::info!(
         sessions = summaries.len(),
         "listed sessions for the desktop sidebar"
@@ -2914,6 +2944,14 @@ fn read_session_summaries(workspace: &str) -> Result<Vec<SessionSummary>, String
             cwd: summary.cwd,
             path: summary.path.display().to_string(),
             created_at: summary.created_at,
+            updated_at: u64::try_from(
+                summary
+                    .updated_at
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|elapsed| elapsed.as_millis())
+                    .unwrap_or(0),
+            )
+            .unwrap_or(u64::MAX),
             messages: u64::try_from(summary.message_count).unwrap_or(u64::MAX),
             parent_session: summary.parent_session,
             first_user: summary.first_user,
@@ -3178,8 +3216,12 @@ mod tests {
     fn a_hung_helper_process_is_killed_at_the_deadline() {
         let mut command = Command::new("sh");
         command.args(["-c", "sleep 30"]);
-        let error = run_bounded_with(command, Duration::from_millis(300), MAX_PROCESS_OUTPUT_BYTES)
-            .expect_err("a hung process must not block forever");
+        let error = run_bounded_with(
+            command,
+            Duration::from_millis(300),
+            MAX_PROCESS_OUTPUT_BYTES,
+        )
+        .expect_err("a hung process must not block forever");
         assert!(error.contains("did not finish"), "{error}");
     }
 
@@ -3273,14 +3315,16 @@ mod tests {
 
     #[test]
     fn session_summaries_accept_the_cli_shape_and_serialize_camel_case() {
-        let line = r#"{"id":"abc","name":null,"cwd":"/tmp/work","path":"/tmp/work/abc.jsonl","created_at":"2026-11-21T12:00:00Z","messages":7,"parent_session":null}"#;
+        let line = r#"{"id":"abc","name":null,"cwd":"/tmp/work","path":"/tmp/work/abc.jsonl","created_at":"2026-11-21T12:00:00Z","updated_at":1763726400000,"messages":7,"parent_session":null}"#;
         let summary: SessionSummary = serde_json::from_str(line).expect("parse summary");
         assert_eq!(summary.id, "abc");
         assert_eq!(summary.messages, 7);
         assert_eq!(summary.created_at, "2026-11-21T12:00:00Z");
+        assert_eq!(summary.updated_at, 1_763_726_400_000);
 
         let json = serde_json::to_value(&summary).expect("serialize summary");
         assert_eq!(json["createdAt"], "2026-11-21T12:00:00Z");
+        assert_eq!(json["updatedAt"], 1_763_726_400_000u64);
         assert_eq!(json["parentSession"], serde_json::Value::Null);
     }
 
@@ -3550,7 +3594,10 @@ mod tests {
         let written =
             write_workspace_text_blocking(&workspace, "note.md", "after".to_owned()).expect("save");
         assert_eq!(written.content, "after");
-        assert_eq!(std::fs::read_to_string(root.join("note.md")).unwrap(), "after");
+        assert_eq!(
+            std::fs::read_to_string(root.join("note.md")).unwrap(),
+            "after"
+        );
 
         let entries = std::fs::read_dir(root)
             .expect("read dir")
@@ -3611,6 +3658,24 @@ mod tests {
         let stat = workspace_file_stat_blocking(&workspace, "note.md").expect("stat");
         assert_eq!(stat.bytes, 3);
         assert!(stat.modified_ms > 0);
+    }
+
+    #[test]
+    fn resolves_files_and_directories_inside_the_workspace() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let outside = tempfile::tempdir().expect("outside");
+        std::fs::create_dir_all(directory.path().join("src")).expect("dir");
+        std::fs::write(directory.path().join("src/main.rs"), "fn main() {}").expect("file");
+        let workspace = directory.path().display().to_string();
+
+        let file = resolve_workspace_entry(&workspace, "src/main.rs").expect("file");
+        assert!(file.is_file());
+        let folder = resolve_workspace_entry(&workspace, "src").expect("folder");
+        assert!(folder.is_dir());
+
+        let escape = resolve_workspace_entry(&workspace, &outside.path().display().to_string())
+            .expect_err("outside path must fail");
+        assert!(escape.contains("outside"), "{escape}");
     }
 
     #[test]

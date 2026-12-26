@@ -25,6 +25,7 @@ function render(project: ProjectInfo | null): string {
       onTogglePane={() => undefined}
       onResetPanes={() => undefined}
       onOpenSettings={() => undefined}
+      onOpenModelSettings={() => undefined}
       onToggleDetails={() => undefined}
       onOpenPalette={() => undefined}
       canExport

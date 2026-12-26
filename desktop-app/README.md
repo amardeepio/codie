@@ -148,6 +148,40 @@ When the agent writes an image, the transcript renders it inline:
 The fake sidecar writes `.codie/fake/chart.svg` and `.codie/fake/chart.png` and embeds both in the
 final message, so the renderer and lightbox can be checked without a provider.
 
+## Voice prompts
+
+The composer's **microphone button** (`⌘⇧D`) records the microphone and inserts the transcript into
+the draft; it never sends the prompt by itself. Click it again to stop, press Esc to discard, or let it
+stop at 60 seconds. While recording it expands into a live waveform pill driven by the input level,
+with a duration readout and a glow along the composer.
+
+- Capture is native (`cpal`) in the Rust bridge, so the webview never asks for microphone access.
+  macOS asks for **Microphone** permission once; if it was denied, the composer says so and points at
+  System Settings → Privacy & Security → Microphone.
+- Transcription uses OpenRouter's `/api/v1/audio/transcriptions` with
+  `microsoft/mai-transcribe-2.5`. The key comes from codie's auth store, so
+  `codie auth login openrouter` configures it; `OPENROUTER_API_KEY` or `CODIE_DESKTOP_STT_KEY` also
+  work. Audio is resampled to 16 kHz mono WAV, silence is trimmed, and the clip is uploaded to Azure.
+  Nothing is written to disk.
+- The transcript is appended to the current draft with a single space and the editor takes focus. A
+  3–5 second prompt usually comes back in about a second.
+- Missing keys, denied microphones, rate limits, and exhausted credits surface above the composer.
+
+`pnpm tauri dev` runs an unbundled binary without the app's `Info.plist`, so macOS cannot show the
+microphone prompt. Test voice with a bundle (`pnpm tauri build --debug --bundles app`); the permission
+is tied to the signature, so reset it with `tccutil reset Microphone app.codie.desktop` after
+re-signing.
+
+## Reading messages aloud
+
+Every finished assistant message has a **Read aloud** action next to **Copy message**. It reads the
+message through macOS's built-in `say` voice; the button turns into **Stop reading** while it plays.
+
+- Markdown is reduced to speech first: fenced code, images, tables, bare URLs, and math are dropped,
+  while inline code and link labels are kept, so the reader does not dictate asterisks or URLs.
+- One message plays at a time. Starting another stops the first, and quitting the app stops playback.
+- Playback is local — there is no network request and no key.
+
 ## Workspace panes
 
 The workspace is a multi-pane shell. The sidebar and chat are always present; optional panes
@@ -254,6 +288,14 @@ The composer’s **Plan** switch starts off (Build). Turn it on (or press `⌘�
   Build. The composer placeholder changes to a planning prompt.
 - The mode is implemented over RPC (`set_plan_mode`, `plan_mode` in `get_state`), so other clients
   can use it too.
+
+## Settings
+
+`⌘,` opens a macOS-style settings sheet with a category sidebar: **General** (appearance, binary,
+locations), **Models & Provider**, **Voice**, **Subagents**, **Extensions**, **Editor**, and
+**Advanced**. Each pane groups related rows in inset cards; switches take effect immediately, while
+panes with editable fields keep their own **Save** button and disable it until something changes. The
+sheet remembers the last pane, closes with Escape or Done, and arrow keys move between categories.
 
 ## Model changes
 

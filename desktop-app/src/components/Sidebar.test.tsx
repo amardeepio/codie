@@ -9,6 +9,7 @@ const session: SessionSummary = {
   cwd: "/tmp/project",
   path: "/tmp/project/18e7e4771d107fc4-000e.jsonl",
   createdAt: "2026-11-25T10:00:00.000Z",
+  updatedAt: Date.parse("2026-11-25T10:00:00.000Z"),
   messages: 6,
   parentSession: null,
   firstUser: "first prompt",
@@ -21,6 +22,7 @@ const child: SessionSummary = {
   path: "/tmp/project/child-session-id.jsonl",
   parentSession: session.id,
   createdAt: "2026-11-25T10:05:00.000Z",
+  updatedAt: Date.parse("2026-11-25T10:05:00.000Z"),
   firstUser: "delegated research prompt",
 };
 
@@ -53,12 +55,21 @@ function renderSidebar(overrides: Partial<Parameters<typeof Sidebar>[0]> = {}): 
 }
 
 describe("Sidebar session actions", () => {
-  it("renders rename, export, and delete controls", () => {
+  it("renders pin and session menu controls", () => {
     const html = renderSidebar();
 
-    expect(html).toContain('aria-label="Rename 18e7e4771d107fc4-000e"');
-    expect(html).toContain("Export as HTML");
-    expect(html).toContain('aria-label="Delete 18e7e4771d107fc4-000e"');
+    expect(html).toContain('aria-label="Pin 18e7e4771d107fc4-000e"');
+    expect(html).toContain(
+      'aria-label="Session actions for 18e7e4771d107fc4-000e"',
+    );
+  });
+
+  it("renders the workspace scope switch", () => {
+    const html = renderSidebar();
+
+    expect(html).toContain('aria-label="Session scope"');
+    expect(html).toContain(">Here</button>");
+    expect(html).toContain(">All</button>");
   });
 
   it("marks a delegated session whose parent is missing with a subagent badge", () => {
@@ -100,10 +111,10 @@ describe("Sidebar session actions", () => {
     expect(html).toContain('aria-expanded="true"');
   });
 
-  it("disables deletion while a run is active", () => {
+  it("disables resuming while a run is active", () => {
     const html = renderSidebar({ busy: true });
 
-    const deleteButton = /<button[^>]*aria-label="Delete [^"]*"[^>]*>/.exec(html);
-    expect(deleteButton?.[0]).toContain("disabled");
+    const resume = /<button[^>]*class="chat-main"[^>]*>/.exec(html);
+    expect(resume?.[0]).toContain("disabled");
   });
 });

@@ -16,7 +16,12 @@ tauri-build = { version = "2", features = [] }
 base64 = "0.22"
 codie-protocol = { path = "../../crates/codie-protocol" }
 codie-session = { path = "../../crates/codie-session" }
+cpal = "0.18"
 ignore = "0.4"
+reqwest = { version = "0.12", default-features = false, features = [
+  "json",
+  "rustls-tls",
+] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = [] }
